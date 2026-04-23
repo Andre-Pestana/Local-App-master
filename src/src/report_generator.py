@@ -1,10 +1,12 @@
 from fpdf import FPDF
 import os
+from config import logger_process
 
 class ReportGenerator:
     def __init__(self, output_dir="reports"):
         self.output_dir = output_dir
         os.makedirs(self.output_dir, exist_ok=True)
+        logger_process.debug(f"ReportGenerator initialized with output directory: {self.output_dir}")
 
     def generate_report(self):
         pdf = FPDF()

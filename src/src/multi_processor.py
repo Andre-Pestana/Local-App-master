@@ -289,6 +289,7 @@ class MultiModalProcessor:
                 logger_process.debug("Report generated successfully.")
             except Exception as e:
                 logger_process.error(f"Error generating report: {e}")
+                
         # Close the application
         if self.app:
             self.app.quit() 

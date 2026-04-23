@@ -6,19 +6,18 @@ class ReportGenerator:
         self.output_dir = output_dir
         os.makedirs(self.output_dir, exist_ok=True)
 
-    def generate_report(self, subject_id, features_data):
+    def generate_report(self):
         pdf = FPDF()
         pdf.add_page()
         pdf.set_font("Arial", size=12)
 
         # Title
-        pdf.cell(200, 10, txt=f"Subject {subject_id} Report", ln=True, align='C')
+        pdf.cell(200, 10, txt=f"Subject Report", ln=True, align='C')
 
-        # Add features data
-        for feature_name, feature_value in features_data.items():
-            pdf.cell(200, 10, txt=f"{feature_name}: {feature_value}", ln=True)
+        pdf.set_font("helvetica", style="B", size=16)
+        pdf.cell(40, 10, "Hello World!")
 
         # Save the PDF
-        report_path = os.path.join(self.output_dir, f"subject_{subject_id}_report.pdf")
+        report_path = os.path.join(self.output_dir, "report.pdf")
         pdf.output(report_path)
         return report_path

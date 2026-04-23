@@ -762,7 +762,6 @@ class ExtraSettingsWindow(QDialog):
         other_layout.addWidget(self.store_mov_signals_cb)
 
         self.generate_report_cb = QCheckBox("Generate Report")
-        self.generate_report_cb.setChecked(True)
         other_layout.addWidget(self.generate_report_cb)
 
         layout.addWidget(other_group)
@@ -898,6 +897,7 @@ class ExtraSettingsWindow(QDialog):
         self.save_db_cb.setChecked(False)
         self.save_plots_cb.setChecked(False)
         self.show_main_ui.setChecked(False)
+        self.generate_report_cb.setChecked(True)
         self.video_config.update(defaults)
         
     def get_config(self):

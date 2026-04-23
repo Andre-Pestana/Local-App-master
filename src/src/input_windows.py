@@ -639,6 +639,7 @@ class ExtraSettingsWindow(QDialog):
         self.save_db       = False
         self.save_plots    = False
         self.main_ui       = True
+        self.generate_report = True
 
         self.groundtruth_files = {
             "blink": None,

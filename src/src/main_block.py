@@ -117,12 +117,13 @@ if __name__ == "__main__":
         save_to_db    = False
         save_plots    = False
         main_ui       = False
+        generate_report = True
 
         if research_options:
             research_dialog = ExtraSettingsWindow()
             if research_dialog.exec_() == QDialog.Accepted:
                 video_config, audio_config = research_dialog.get_config()
-                research_mode, save_to_db, save_plots, main_ui = research_dialog.get_save_data()
+                research_mode, save_to_db, save_plots, main_ui, generate_report = research_dialog.get_save_data()
                 if research_mode:
                     selected_subject_data.update(research_dialog.get_groundtruth_files())
 
@@ -144,7 +145,8 @@ if __name__ == "__main__":
                                         research_mode=research_mode,
                                         research_interval=10,
                                         research_filepath="research_data.csv",
-                                        show_main_ui=main_ui
+                                        show_main_ui=main_ui,
+                                        generate_report=generate_report
                                         )
         logger_main.debug(f"MultiModalProcessor created in {round(time.time() - t)} seconds")
 

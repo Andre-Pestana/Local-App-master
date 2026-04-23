@@ -906,7 +906,7 @@ class ExtraSettingsWindow(QDialog):
     
     def get_save_data(self):
         """Return the save data option."""
-        return self.save_data, self.save_db, self.save_plots, self.main_ui
+        return self.save_data, self.save_db, self.save_plots, self.main_ui, self.generate_report
     
     def get_close_action(self):
         """Return the action to take when the dialog is closed."""

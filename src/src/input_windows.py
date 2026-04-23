@@ -761,6 +761,10 @@ class ExtraSettingsWindow(QDialog):
         self.store_mov_signals_cb.setChecked(self.video_config['store_mov_signals'])
         other_layout.addWidget(self.store_mov_signals_cb)
 
+        self.generate_report_cb = QCheckBox("Generate Report")
+        self.generate_report_cb.setChecked(True)
+        other_layout.addWidget(self.generate_report_cb)
+
         layout.addWidget(other_group)
         
         # Buttons
@@ -853,7 +857,9 @@ class ExtraSettingsWindow(QDialog):
         self.show_main_ui.toggled.connect(
             lambda checked: setattr(self, 'main_ui', checked)
         )
-
+        self.generate_report_cb.toggled.connect(
+            lambda checked: setattr(self, 'generate_report', checked)
+        )
     def _reset_to_defaults(self):
         """Reset all checkboxes to their default values."""
         defaults = {
@@ -874,7 +880,7 @@ class ExtraSettingsWindow(QDialog):
         self.save_data    = False
         self.save_db      = False
         self.save_plots   = False
-        
+        self.generate_report = True
         self.analyze_blink_cb.setChecked(defaults['analyze_blink'])
         self.analyze_movement_cb.setChecked(defaults['analyze_movement'])
         self.analyze_hrv_cb.setChecked(defaults['analyze_hrv'])

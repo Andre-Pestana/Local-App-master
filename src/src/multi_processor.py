@@ -284,7 +284,7 @@ class MultiModalProcessor:
         if self.generate_report:
             try:
                 logger_process.debug("Generating report...")
-                self.window.report_generator.generate_report(self.subject_data, self.all_features_data)
+                #self.window.report_generator.generate_report(self.subject_data, self.all_features_data)
                 logger_process.debug("Report generated successfully.")
             except Exception as e:
                 logger_process.error(f"Error generating report: {e}")

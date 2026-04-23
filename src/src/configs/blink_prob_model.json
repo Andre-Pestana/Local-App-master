@@ -1,0 +1,25 @@
+{
+    "model_parameters": {
+        "ear_parameters": {
+            "ear_type": "AreaColourEAR",
+            "rotation": ""
+        },
+        "detection_parameters": {
+            "hyper_parameters": {
+                "blinks_mean": 6,
+                "blinks_sd": 2
+            },
+            "static_parameters": {
+                "initial_blinks_mean": 6,
+                "initial_blinks_sd": 2,
+                "initial_s": 0.01,
+                "alpha": 5,
+                "beta": 100000000,
+                "sliding_window": 10,
+                "binocular_type": "full",
+                "time_buffer": 0.5
+            }
+        },
+        "in_blink_state": true
+    }
+}

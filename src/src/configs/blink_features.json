@@ -1,0 +1,67 @@
+{
+            "duration_between_blinks": {
+                "description": "time interval between consecutive blinks",
+                "rounding": 3, 
+                "stats": ["mean", "sd", "max", "min"]
+                },
+            "blink_rate_per_minute": {
+                "description": "number of observed blinks per minute",
+                "rounding": 3, 
+                "stats": ["mean", "sd", "max", "min"]
+                },
+            "blink_nr": {
+                "description": "total number of blinks",
+                "rounding": 0, 
+                "stats": ["total"]
+                },
+            "blink_curve_coefficients": {
+                "description": "parameters describing the mathematical blink curve shape",
+                "rounding": 3, 
+                "stats": ["mean", "sd", "max", "min"]
+            },
+            "blink_curve_SNR": {
+                "description": "signal-to-noise ratio of the blink curve",
+                "rounding": 3, 
+                "stats": ["mean", "sd", "max", "min"]
+            },
+            "max_closing_velocity": {
+                "description": "peak speed of eyelid movement while closing",
+                "rounding": 3, 
+                "stats": ["mean", "sd", "max", "min"]
+                },
+            "max_closing_velocity_time": {
+                "description": "time point (within the blink) when maximum closing velocity occurs",
+                "rounding": 3, 
+                "stats": ["mean", "sd", "max", "min"]
+                },
+            "max_opening_velocity": {
+                "description": "peak speed of eyelid movement while opening",
+                "rounding": 3, 
+                "stats": ["mean", "sd", "max", "min"]
+                },
+            "max_opening_velocity_time": {
+                "description": "time point (within the blink) when maximum opening velocity occurs",
+                "rounding": 3, 
+                "stats": ["mean", "sd", "max", "min"]
+                },
+            "blink_curve_amplitude": {
+                "description": "maximum eyelid displacement (blink depth)",
+                "rounding": 3, 
+                "stats": ["mean", "sd", "max", "min"]
+                },
+            "blink_curve_duration": {
+                "description": "total duration of a blink (closing + opening phases)",
+                "rounding": 3, 
+                "stats": ["mean", "sd", "max", "min"]
+                },
+            "blink_curve_closing_duration": {
+                "description": "time taken for the eyelid to close during a blink",
+                "rounding": 3, 
+                "stats": ["mean", "sd", "max", "min"]
+                },
+            "blink_curve_opening_duration": {
+                "description": "time taken for the eyelid to open during a blink",
+                "rounding": 3, 
+                "stats": ["mean", "sd", "max", "min"]
+                } 
+        }

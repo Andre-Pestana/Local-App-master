@@ -1,0 +1,8 @@
+{
+    "Blink-Event Features": ["blink_rate_per_minute","duration_between_blinks", "blink_nr"],
+    "Blink-Curve Features": [
+        "blink_curve_closing_duration", "blink_curve_opening_duration",
+        "max_closing_velocity", "max_opening_velocity", 
+        "max_closing_velocity_time", "max_opening_velocity_time","blink_curve_amplitude"
+    ]
+}

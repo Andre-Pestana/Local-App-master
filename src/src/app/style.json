@@ -1,0 +1,41 @@
+{
+    "QMainWindow": [
+        {
+            "title": "QT CHARTS",
+            "frameless": false,
+            "transluscentBg": false,
+            "sizeGrip": "size_grip",
+            "shadow":[
+                {
+                    "color": "#fff",
+                    "blurRadius": 20,
+                    "xOffset": 0,
+                    "yOffset": 0,
+                    "centralWidget": "centralwidget"
+                }
+            ]
+        }
+    ],
+    "QCustomSlideMenu": [{
+		"name": "left_menu_widget",
+		"defaultSize": [{
+			"width": 0,
+			"height": "parent"
+		}],
+		"collapsedSize": [{
+			"width": 0,
+			"height": "parent"
+		}],
+		"expandedSize": [{
+			"width": 250,
+			"height": "parent"
+		}],
+        "toggleButton": [{
+			"buttonName": "open_close_side_bar_btn"
+		}],
+        "menuTransitionAnimation": [{
+			"animationDuration": 200,
+			"animationEasingCurve": "Linear"
+		}]
+	}]
+}

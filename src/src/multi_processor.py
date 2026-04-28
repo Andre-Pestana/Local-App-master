@@ -52,7 +52,6 @@ class MultiModalProcessor:
         self.save_plots      = save_plots
         self.generate_report = generate_report
 
-        # Initialize the main window
         self.window = MainWindow(self.subject_data)
         if show_main_ui:
             self.window.show()

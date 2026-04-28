@@ -17,25 +17,32 @@ from config import BASE_DIR, CACHE_DIR_SRC, CACHE_DIR_APP, logger_main, logger_p
 if __name__ == "__main__":
     #######################################################################
     # Clear cache to avoid OOM errors
-    for filename in os.listdir(f"{BASE_DIR}/{CACHE_DIR_SRC}"):
-        file_path = os.path.join(f"{BASE_DIR}/{CACHE_DIR_SRC}", filename)
-        try:
-            if os.path.isfile(file_path) or os.path.islink(file_path):
-                os.unlink(file_path)  # remove file or symlink
-            elif os.path.isdir(file_path):
-                shutil.rmtree(file_path)  # remove subdirectory
-        except Exception as e:
-            logger_main.error(f"Could not delete {file_path}: {e}")
+    target_path = os.path.join(BASE_DIR, CACHE_DIR_SRC)
+    if os.path.exists(target_path):
+        for filename in os.listdir(f"{BASE_DIR}/{CACHE_DIR_SRC}"):
+            file_path = os.path.join(f"{BASE_DIR}/{CACHE_DIR_SRC}", filename)
+            try:
+                if os.path.isfile(file_path) or os.path.islink(file_path):
+                    os.unlink(file_path)  # remove file or symlink
+                elif os.path.isdir(file_path):
+                    shutil.rmtree(file_path)  # remove subdirectory
+            except Exception as e:
+                logger_main.error(f"Could not delete {file_path}: {e}")
+    else:
+        logger_main.debug(f"Cache directory {target_path} does not exist. No cleanup needed.")
 
-    for filename in os.listdir(f"{BASE_DIR}/{CACHE_DIR_APP}"):
-        file_path = os.path.join(f"{BASE_DIR}/{CACHE_DIR_APP}", filename)
-        try:
-            if os.path.isfile(file_path) or os.path.islink(file_path):
-                os.unlink(file_path)  # remove file or symlink
-            elif os.path.isdir(file_path):
-                shutil.rmtree(file_path)  # remove subdirectory
-        except Exception as e:
-            logger_main.error(f"Could not delete {file_path}: {e}")
+    if os.path.exists(target_path):
+        for filename in os.listdir(f"{BASE_DIR}/{CACHE_DIR_APP}"):
+            file_path = os.path.join(f"{BASE_DIR}/{CACHE_DIR_APP}", filename)
+            try:
+                if os.path.isfile(file_path) or os.path.islink(file_path):
+                    os.unlink(file_path)  # remove file or symlink
+                elif os.path.isdir(file_path):
+                    shutil.rmtree(file_path)  # remove subdirectory
+            except Exception as e:
+                logger_main.error(f"Could not delete {file_path}: {e}")
+    else:
+        logger_main.debug(f"Cache directory {target_path} does not exist. No cleanup needed.")
     #######################################################################
     
     try:

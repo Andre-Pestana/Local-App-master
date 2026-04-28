@@ -123,8 +123,8 @@ if __name__ == "__main__":
         research_mode = False
         save_to_db    = False
         save_plots    = False
-        main_ui       = False
-        generate_report = True
+        main_ui       = True
+        generate_report = False
 
         if research_options:
             research_dialog = ExtraSettingsWindow()

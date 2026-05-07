@@ -11,14 +11,14 @@ class ReportGenerator:
         os.makedirs(self.output_dir, exist_ok=True)
         logger_process.debug(f"ReportGenerator initialized with output directory: {self.output_dir}")
 
-    def generate_report(self, subject_id, metrics_summary, evolution_data):
+    def generate_report(self, subject_info, metrics_summary, evolution_data):
         pdf = CustomPDF()
         pdf.add_page()
         pdf.set_font("Arial", size=12)
 
        # 1. Cabeçalho Principal
         pdf.set_font("Arial", 'B', 20)
-        pdf.cell(0, 15, f"Relatório de Sessão: {subject_id}", ln=True, align='L')
+        pdf.cell(0, 15, f"Relatório de Sessão: {subject_info["name"]} {subject_info["subject_id"]}", ln=True, align='L')
         pdf.set_font("Arial", size=10)
         pdf.cell(0, 5, f"Data: {dt.datetime.now().strftime('%Y-%m-%d %H:%M')}", ln=True)
         pdf.ln(10)
@@ -30,10 +30,7 @@ class ReportGenerator:
         # 3. Gráfico de Evolução
         pdf.add_section_title(pdf, "Análise de Evolução Histórica")
         
-        if 'hrv' in evolution_data:
-            img_path = pdf.generate_plot(self.output_dir,evolution_data['dates'], evolution_data['hrv'], "HRV")
-            pdf.image(img_path, x=15, w=180) # Ajusta largura para caber na página
-            pdf.ln(5)
+        
 
         # Guardar
         report_path = os.path.join(self.output_dir, f"Relatorio_{subject_id}.pdf")

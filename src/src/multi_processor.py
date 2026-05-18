@@ -20,6 +20,7 @@ from PyQt5.QtCore import QTimer
 from app.main_window import MainWindow
 from input_windows import StopControlWindow
 from report_generator import ReportGenerator
+from dataprep_report import DataPrep
 
 # Get base directory
 from config import BASE_DIR, logger_process
@@ -284,7 +285,8 @@ class MultiModalProcessor:
         if self.generate_report:
             try:
                 logger_process.debug("Generating report...")
-                ReportGenerator().generate_report()
+                report_data = DataPrep().create_report_dict(self.subject_data.get("subject_id"))
+                ReportGenerator().generate_report(report_data)
                 logger_process.debug("Report generated successfully.")
             except Exception as e:
                 logger_process.error(f"Error generating report: {e}")

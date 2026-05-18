@@ -3,7 +3,7 @@ import sqlite3
 import pandas as pd
 
 class DataPrep:
-    def __init__(self, db_rel_path):
+    def __init__(self):
 
         self.full_df = {}
         self.subject_df = pd.DataFrame()
@@ -12,7 +12,8 @@ class DataPrep:
         # directory of this script
         script_dir = os.path.dirname(os.path.abspath(__file__))
         # full path to the database
-        self.full_path = os.path.abspath(os.path.join(script_dir, db_rel_path))
+        relative_path = "src/static/biomarkers.db"
+        self.full_path = os.path.abspath(os.path.join(script_dir, relative_path))
         
         print("Looking for database at:", self.full_path)
 
@@ -27,23 +28,23 @@ class DataPrep:
         self.get_subject_list()
         self.get_biomarker_list()
 
-        ## Debugging and verification steps
-        print(f"Tables found: {list(self.full_df.keys())}")
-        #print(f"Biomarker keys: {list(self.full_df['biomarker_values'].columns)}")
-        #print("Biomarker Values:" , self.full_df.get("biomarker_values", "No 'biomarker_values' table found"))
-        subjects=self.get_subject_list()
-        print("Subjects:", subjects)
-        target=subjects["subject_id"].iloc[-3]  # Get the last subject_id
-        print("Target subject_id:", target)
-        biomarker_values=self.get_biomarker_values(target)
-        print("Subject's Sessions:", self.subject_sessions)
-        print("Biomarker values for target subject:", biomarker_values)
-        print("Dictionary keys:", biomarker_values.keys())
-        org_evolution=self.organize_evolution_data(target)
-        print("Organized Evolution Data:", org_evolution)
-        print("Organized Evolution Keys:", org_evolution.keys())
-        final_test=self.create_report_dict(target)
-        print("Final test:", final_test)
+        # ## Debugging and verification steps
+        # print(f"Tables found: {list(self.full_df.keys())}")
+        # #print(f"Biomarker keys: {list(self.full_df['biomarker_values'].columns)}")
+        # #print("Biomarker Values:" , self.full_df.get("biomarker_values", "No 'biomarker_values' table found"))
+        # subjects=self.get_subject_list()
+        # print("Subjects:", subjects)
+        # target=subjects["subject_id"].iloc[-3]  # Get the last subject_id
+        # print("Target subject_id:", target)
+        # biomarker_values=self.get_biomarker_values(target)
+        # print("Subject's Sessions:", self.subject_sessions)
+        # print("Biomarker values for target subject:", biomarker_values)
+        # print("Dictionary keys:", biomarker_values.keys())
+        # org_evolution=self.organize_evolution_data(target)
+        # print("Organized Evolution Data:", org_evolution)
+        # print("Organized Evolution Keys:", org_evolution.keys())
+        # final_test=self.create_report_dict(target)
+        # print("Final test:", final_test)
 
     def extract_full_db(self, path):
         print(f"Extracting data from database at: {path}")
@@ -125,15 +126,14 @@ class DataPrep:
     def create_report_dict(self, subject_id):
         subject_info = self.get_subject_list()
         biomarker_values = self.organize_evolution_data(subject_id)
+        raw_values = self.get_biomarker_values(subject_id)
+        session_info = self.subject_sessions
 
         report_dict = {
             "subject_info": subject_info[subject_info["subject_id"] == subject_id],
-            "biomarker_values": biomarker_values
+            "biomarker_values": biomarker_values,
+            "raw_values": raw_values,
+            "session_info": session_info
         }
         return report_dict
     
-
-# Usage
-print("A preparar os dados para o relatório...")
-# Pass the path relative to where this script is saved
-data_prep = DataPrep(db_rel_path="src/static/biomarkers.db")

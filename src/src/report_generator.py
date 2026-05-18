@@ -3,33 +3,57 @@ import os
 from config import logger_process
 import matplotlib.pyplot as plt
 import datetime as dt
+import pandas as pd
 
 
 class ReportGenerator:
     def __init__(self, output_dir="reports"):
         self.output_dir = output_dir
+        self.temp_dir = os.path.join(output_dir, "temp_plots")
         os.makedirs(self.output_dir, exist_ok=True)
+        os.makedirs(self.temp_dir, exist_ok=True)
         logger_process.debug(f"ReportGenerator initialized with output directory: {self.output_dir}")
+        logger_process.debug(f"Temporary plots will be saved in: {self.temp_dir}")
 
-    def generate_report(self, subject_info, metrics_summary, evolution_data):
+    def generate_report(self, report_data):
         pdf = CustomPDF()
         pdf.add_page()
         pdf.set_font("Arial", size=12)
 
-       # 1. Cabeçalho Principal
+       # Section 1: Informações do Sujeito e Sessão
+        subject_info = report_data["subject_info"].iloc[0]
+        name=subject_info["name"] if "name" in subject_info else "Anónimo"
+        subject_id=subject_info["subject_id"] if "subject_id" in subject_info else "Não Atribuído"
+        session_info = report_data["session_info"]
+        date=session_info["date"].iloc[-1] if "session_date" in session_info else "--/--/----"
+        days=pd.to_datetime(date).strftime('%d/%m/%Y') if date != "--/--/----" else date
+        hours=pd.to_datetime(date).strftime('%H:%M') if date != "--/--/----" else date
+
         pdf.set_font("Arial", 'B', 20)
-        pdf.cell(0, 15, f"Relatório de Sessão: {subject_info["name"]} {subject_info["subject_id"]}", ln=True, align='L')
+        pdf.cell(0, 15, f"Relatório de Sessão: {name}   (ID: {subject_id})", ln=True, align='L')
         pdf.set_font("Arial", size=10)
-        pdf.cell(0, 5, f"Data: {dt.datetime.now().strftime('%Y-%m-%d %H:%M')}", ln=True)
+        pdf.cell(0, 5, f"Data: {days} às {hours}", ln=True)
         pdf.ln(10)
 
-        # 2. Tabela de Resumo
-        pdf.add_section_title(pdf, "Resumo da Sessão Atual")
-        pdf.add_summary_table(pdf, metrics_summary)
+        # Section 2: Estado da Sessão Mais Recente
+        pdf.add_section_title(pdf, "Estado da Sessao Mais Recente")
+        data_df = report_data["raw_values"]
+        latest_sid = data_df["session_id"].max()
+        latest_metrics = data_df[data_df["session_id"] == latest_sid]
 
-        # 3. Gráfico de Evolução
-        pdf.add_section_title(pdf, "Análise de Evolução Histórica")
+        all_metrics = report_data["biomarker_values"]
+        biomarker_list=list(all_metrics.keys())
         
+
+
+        summary_data = {}
+        for _, row in latest_metrics.iterrows():
+            # Find the name for this ID
+            b_id = row["biomarker_id"]
+            b_name=biomarker_list[b_id-1] if b_id <= len(biomarker_list) else f"ID Desconecido {b_id}"
+            summary_data[f"Metric ID {b_id}"] = row["mean_value"]
+
+        pdf.add_summary_table(pdf, summary_data)
         
 
         # Guardar

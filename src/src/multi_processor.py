@@ -19,6 +19,8 @@ from PyQt5.QtCore import QTimer
 
 from app.main_window import MainWindow
 from input_windows import StopControlWindow
+from report_generator import ReportGenerator
+from dataprep_report import DataPrep
 
 # Get base directory
 from config import BASE_DIR, logger_process
@@ -26,7 +28,7 @@ from config import BASE_DIR, logger_process
 class MultiModalProcessor:
     """Manages and coordinates video and audio processing"""
     
-    def __init__(self, app, subject_data={}, save_to_db=False, research_mode=False, save_plots = False, research_interval = 15, research_filepath = None, show_main_ui=False):
+    def __init__(self, app, subject_data={}, save_to_db=False, research_mode=False, save_plots = False, research_interval = 15, research_filepath = None, show_main_ui=False, generate_report=False):
         """Initialize the multimodal processor
         
         Args:
@@ -49,8 +51,8 @@ class MultiModalProcessor:
         self.save_to_db      = save_to_db
         self.research_mode   = research_mode
         self.save_plots      = save_plots
+        self.generate_report = generate_report
 
-        # Initialize the main window
         self.window = MainWindow(self.subject_data)
         if show_main_ui:
             self.window.show()
@@ -280,6 +282,15 @@ class MultiModalProcessor:
                 self.all_features_data.update(video_feature_data)
             self.save_to_database()
 
+        if self.generate_report:
+            try:
+                logger_process.debug("Generating report...")
+                report_data = DataPrep().create_report_dict(self.subject_data.get("subject_id"))
+                ReportGenerator().generate_report(report_data)
+                logger_process.debug("Report generated successfully.")
+            except Exception as e:
+                logger_process.error(f"Error generating report: {e}")
+                
         # Close the application
         if self.app:
             self.app.quit() 

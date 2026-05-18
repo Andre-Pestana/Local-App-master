@@ -639,6 +639,7 @@ class ExtraSettingsWindow(QDialog):
         self.save_db       = False
         self.save_plots    = False
         self.main_ui       = True
+        self.generate_report = True
 
         self.groundtruth_files = {
             "blink": None,
@@ -761,6 +762,9 @@ class ExtraSettingsWindow(QDialog):
         self.store_mov_signals_cb.setChecked(self.video_config['store_mov_signals'])
         other_layout.addWidget(self.store_mov_signals_cb)
 
+        self.generate_report_cb = QCheckBox("Generate Report")
+        other_layout.addWidget(self.generate_report_cb)
+
         layout.addWidget(other_group)
         
         # Buttons
@@ -853,7 +857,9 @@ class ExtraSettingsWindow(QDialog):
         self.show_main_ui.toggled.connect(
             lambda checked: setattr(self, 'main_ui', checked)
         )
-
+        self.generate_report_cb.toggled.connect(
+            lambda checked: setattr(self, 'generate_report', checked)
+        )
     def _reset_to_defaults(self):
         """Reset all checkboxes to their default values."""
         defaults = {
@@ -874,7 +880,7 @@ class ExtraSettingsWindow(QDialog):
         self.save_data    = False
         self.save_db      = False
         self.save_plots   = False
-        
+        self.generate_report = True
         self.analyze_blink_cb.setChecked(defaults['analyze_blink'])
         self.analyze_movement_cb.setChecked(defaults['analyze_movement'])
         self.analyze_hrv_cb.setChecked(defaults['analyze_hrv'])
@@ -892,6 +898,7 @@ class ExtraSettingsWindow(QDialog):
         self.save_db_cb.setChecked(False)
         self.save_plots_cb.setChecked(False)
         self.show_main_ui.setChecked(False)
+        self.generate_report_cb.setChecked(True)
         self.video_config.update(defaults)
         
     def get_config(self):
@@ -900,7 +907,7 @@ class ExtraSettingsWindow(QDialog):
     
     def get_save_data(self):
         """Return the save data option."""
-        return self.save_data, self.save_db, self.save_plots, self.main_ui
+        return self.save_data, self.save_db, self.save_plots, self.main_ui, self.generate_report
     
     def get_close_action(self):
         """Return the action to take when the dialog is closed."""

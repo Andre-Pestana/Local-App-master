@@ -17,25 +17,32 @@ from config import BASE_DIR, CACHE_DIR_SRC, CACHE_DIR_APP, logger_main, logger_p
 if __name__ == "__main__":
     #######################################################################
     # Clear cache to avoid OOM errors
-    for filename in os.listdir(f"{BASE_DIR}/{CACHE_DIR_SRC}"):
-        file_path = os.path.join(f"{BASE_DIR}/{CACHE_DIR_SRC}", filename)
-        try:
-            if os.path.isfile(file_path) or os.path.islink(file_path):
-                os.unlink(file_path)  # remove file or symlink
-            elif os.path.isdir(file_path):
-                shutil.rmtree(file_path)  # remove subdirectory
-        except Exception as e:
-            logger_main.error(f"Could not delete {file_path}: {e}")
+    target_path = os.path.join(BASE_DIR, CACHE_DIR_SRC)
+    if os.path.exists(target_path):
+        for filename in os.listdir(f"{BASE_DIR}/{CACHE_DIR_SRC}"):
+            file_path = os.path.join(f"{BASE_DIR}/{CACHE_DIR_SRC}", filename)
+            try:
+                if os.path.isfile(file_path) or os.path.islink(file_path):
+                    os.unlink(file_path)  # remove file or symlink
+                elif os.path.isdir(file_path):
+                    shutil.rmtree(file_path)  # remove subdirectory
+            except Exception as e:
+                logger_main.error(f"Could not delete {file_path}: {e}")
+    else:
+        logger_main.debug(f"Cache directory {target_path} does not exist. No cleanup needed.")
 
-    for filename in os.listdir(f"{BASE_DIR}/{CACHE_DIR_APP}"):
-        file_path = os.path.join(f"{BASE_DIR}/{CACHE_DIR_APP}", filename)
-        try:
-            if os.path.isfile(file_path) or os.path.islink(file_path):
-                os.unlink(file_path)  # remove file or symlink
-            elif os.path.isdir(file_path):
-                shutil.rmtree(file_path)  # remove subdirectory
-        except Exception as e:
-            logger_main.error(f"Could not delete {file_path}: {e}")
+    if os.path.exists(target_path):
+        for filename in os.listdir(f"{BASE_DIR}/{CACHE_DIR_APP}"):
+            file_path = os.path.join(f"{BASE_DIR}/{CACHE_DIR_APP}", filename)
+            try:
+                if os.path.isfile(file_path) or os.path.islink(file_path):
+                    os.unlink(file_path)  # remove file or symlink
+                elif os.path.isdir(file_path):
+                    shutil.rmtree(file_path)  # remove subdirectory
+            except Exception as e:
+                logger_main.error(f"Could not delete {file_path}: {e}")
+    else:
+        logger_main.debug(f"Cache directory {target_path} does not exist. No cleanup needed.")
     #######################################################################
     
     try:
@@ -116,13 +123,14 @@ if __name__ == "__main__":
         research_mode = False
         save_to_db    = False
         save_plots    = False
-        main_ui       = False
+        main_ui       = True
+        generate_report = False
 
         if research_options:
             research_dialog = ExtraSettingsWindow()
             if research_dialog.exec_() == QDialog.Accepted:
                 video_config, audio_config = research_dialog.get_config()
-                research_mode, save_to_db, save_plots, main_ui = research_dialog.get_save_data()
+                research_mode, save_to_db, save_plots, main_ui, generate_report = research_dialog.get_save_data()
                 if research_mode:
                     selected_subject_data.update(research_dialog.get_groundtruth_files())
 
@@ -144,7 +152,8 @@ if __name__ == "__main__":
                                         research_mode=research_mode,
                                         research_interval=10,
                                         research_filepath="research_data.csv",
-                                        show_main_ui=main_ui
+                                        show_main_ui=main_ui,
+                                        generate_report=generate_report
                                         )
         logger_main.debug(f"MultiModalProcessor created in {round(time.time() - t)} seconds")
 

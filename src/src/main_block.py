@@ -123,7 +123,7 @@ if __name__ == "__main__":
         research_mode = False
         save_to_db    = False
         save_plots    = False
-        main_ui       = True
+        main_ui       = False
         generate_report = False
 
         if research_options:

@@ -1,6 +1,6 @@
 """
 Filename: multi_processor.py
-Authors: João Monteiro
+Authors: João Monteiro, André Pestana
 
 Copyright (C) 2025 João Monteiro
 
@@ -91,8 +91,10 @@ class MultiModalProcessor:
             self.temp_research_data.update(self.video_processor.get_video_features())
             self.temp_research_data.update(self.video_processor.get_models_performance(self.subject_data))
             self.temp_research_data.update(self.video_processor.get_models_configs())
+            logger_process.debug(f"Video features added to research data: {self.video_processor.get_video_features().keys()}")
         if self.audio_processor:
-            self.temp_research_data.update(self.audio_processor.get_features())        
+            self.temp_research_data.update(self.audio_processor.get_features())
+            logger_process.debug(f"Audio features added to research data: {self.audio_processor.get_features().keys()}")        
         if not self.temp_research_data:
             return
 

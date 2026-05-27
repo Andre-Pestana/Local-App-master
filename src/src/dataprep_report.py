@@ -1,3 +1,16 @@
+"""
+Filename: dataprep_report.py
+Authors: André Pestana
+
+Copyright (C) 2026 André Pestana
+
+This software is the property of André Pestana. Use, distribution, and modification of this code are exclusively permitted 
+to individuals affiliated with the Institute of Systems and Robotics. All other use, distribution, or modification is 
+prohibited without written permission from the author.
+
+Unauthorized use, distribution, or modification of this software is a violation of applicable laws.
+"""
+
 import os
 import sqlite3
 import pandas as pd
@@ -123,6 +136,7 @@ class DataPrep:
         return self.evolution_dict
 
 
+
     def create_report_dict(self, subject_id):
         subject_info = self.get_subject_list()
         biomarker_values = self.organize_evolution_data(subject_id)
@@ -133,7 +147,8 @@ class DataPrep:
             "subject_info": subject_info[subject_info["subject_id"] == subject_id],
             "biomarker_values": biomarker_values,
             "raw_values": raw_values,
-            "session_info": session_info
+            "session_info": session_info,
+            "biomarker_names": self.biomarkers_df
         }
         return report_dict
     

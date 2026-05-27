@@ -1,6 +1,6 @@
 """
 Filename: main.py
-Authors: João Monteiro
+Authors: João Monteiro, André Pestana
 
 Copyright (C) 2025 João Monteiro
 
@@ -18,9 +18,11 @@ from cv2 import CAP_MSMF # Windows specific backend
 import sounddevice as sd
 from cv2_enumerate_cameras import enumerate_cameras
 
-from PyQt5.QtWidgets import QDialog, QLabel, QLineEdit, QPushButton, QVBoxLayout, QHBoxLayout, QComboBox, QStackedLayout, QWidget, QDesktopWidget, QApplication, QFileDialog, QGridLayout, QCheckBox, QSizePolicy, QMessageBox, QProgressBar, QGroupBox, QListWidget
+from PyQt5.QtWidgets import QDialog, QLabel, QLineEdit, QPushButton, QVBoxLayout, QHBoxLayout, QComboBox, QStackedLayout, QWidget, QDesktopWidget, QApplication, QFileDialog, QGridLayout, QCheckBox, QSizePolicy, QMessageBox, QProgressBar, QGroupBox, QListWidget, QInputDialog
 from PyQt5.QtGui import QIcon, QPainter, QColor, QPen, QFontMetrics
 from PyQt5.QtCore import Qt, QRect, QTimer
+import os
+from datetime import datetime
 
 from config import logger_process
 
@@ -639,7 +641,7 @@ class ExtraSettingsWindow(QDialog):
         self.save_db       = False
         self.save_plots    = False
         self.main_ui       = True
-        self.generate_report = True
+        self.generate_report = False
 
         self.groundtruth_files = {
             "blink": None,
@@ -880,7 +882,7 @@ class ExtraSettingsWindow(QDialog):
         self.save_data    = False
         self.save_db      = False
         self.save_plots   = False
-        self.generate_report = True
+        self.generate_report = False
         self.analyze_blink_cb.setChecked(defaults['analyze_blink'])
         self.analyze_movement_cb.setChecked(defaults['analyze_movement'])
         self.analyze_hrv_cb.setChecked(defaults['analyze_hrv'])
@@ -1060,14 +1062,75 @@ class StopControlWindow(QWidget):
 
     def initUI(self):
         self.setWindowTitle('Control')
-        # Mantém a janela pequena e sempre no topo
+        # Window always on top and compact
         self.setWindowFlags(Qt.WindowStaysOnTopHint | Qt.Tool)
-        self.setFixedSize(150, 60)
+        self.setFixedSize(150, 80)
 
         layout = QVBoxLayout()
+
+        layout.setContentsMargins(5, 5, 5, 5) # Reduz as margens para maximizar espaço
+        layout.setSpacing(5)
+
+        # --- Status Indicator ---
+        status_layout = QHBoxLayout()
+        status_layout.setAlignment(Qt.AlignCenter)
+
+        self.led_indicator = QLabel()
+        self.led_indicator.setFixedSize(10, 10)
+        self.led_indicator.setStyleSheet("background-color: #00FF00; border-radius: 5px;")
+
+        self.status_label = QLabel("A correr...")
+        self.status_label.setStyleSheet("color: #555555; font-size: 11px; font-weight: bold;")
+        status_layout.addWidget(self.led_indicator)
+        status_layout.addWidget(self.status_label)
+
+
+        # --- Note Button ---
+        self.note_button = QPushButton('📝 ADICIONAR NOTA')
+        self.note_button.setStyleSheet("""
+            QPushButton {
+                background-color: #0078D7; 
+                color: white; 
+                font-size: 10px; 
+                font-weight: bold; 
+                height: 22px;
+                border-radius: 3px;
+            }
+            QPushButton:hover { background-color: #005A9E; }
+        """)
+        self.note_button.clicked.connect(self.add_note_popup)
+
+        # --- STOP Button ---
         self.stop_button = QPushButton('STOP PLATFORM')
         self.stop_button.setStyleSheet("background-color: red; color: white; font-weight: bold;")
         self.stop_button.clicked.connect(self.stop_callback)
         
+        layout.addLayout(status_layout)
+        layout.addWidget(self.note_button)
         layout.addWidget(self.stop_button)
         self.setLayout(layout)
+
+    def add_note_popup(self):
+        # Abre a caixa nativa do Windows/Mac para input de texto
+        dialog = QInputDialog(self)
+        dialog.setWindowTitle('Nova Nota')
+        dialog.setLabelText('Escreva a observação:')
+        
+        dialog.setWindowModality(Qt.NonModal)
+
+        def on_accepted():
+            text = dialog.textValue()
+            if text.strip():
+                now = datetime.now()
+                timestamp = now.strftime("%Y-%m-%d %H:%M:%S")
+                log_line = f"[{timestamp}] - {text.strip()}\n"
+                
+                try:
+                    filepath = os.path.join(os.getcwd(), "log_notas.txt")
+                    with open(filepath, "a", encoding="utf-8") as file:
+                        file.write(log_line)
+                except Exception as e:
+                    print(f"Erro ao guardar nota: {e}")
+
+        dialog.accepted.connect(on_accepted)
+        dialog.show()

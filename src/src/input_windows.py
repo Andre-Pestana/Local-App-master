@@ -1053,8 +1053,8 @@ class WindowPicker(QDialog):
         if self.selected_window:
             return self.selected_window, self.selected_window._rect
         return None, None
+    
 class StopControlWindow(QWidget):
-    """Uma pequena janela flutuante com um botão de paragem."""
     def __init__(self, stop_callback):
         super().__init__()
         self.stop_callback = stop_callback

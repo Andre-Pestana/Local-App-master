@@ -18,6 +18,11 @@ import time
 from collections import deque
 from config import logger_process
 import pygetwindow as gw
+import time
+import win32gui
+import win32ui
+import win32con
+
 
 class VideoSource:
     def __init__(self):
@@ -163,72 +168,60 @@ class ScreenCaptureVideoSource(VideoSource):
 
 class WindowCaptureVideoSource(VideoSource):
     """
-    This class captures frames from a specific window by title.
-    It uses pygetwindow to obtain the window's position and size,
-    then passes that region to mss, just like ScreenCaptureVideoSource.
+    Captura os frames diretamente do buffer interno da janela pelo título,
+    permitindo que a janela fique tapada por outras (background capture).
+    Não usa mss nem coordenadas globais do ecrã.
     """
     def __init__(self, window_title: str, refresh_region_each_frame: bool = False,
                  file_path=None, camera_index=0, screen_region=None):
-        self.type                   = "window_capture"
-        self.window_title           = window_title
+        self.type = "window_capture"
+        self.window_title = window_title
         self.refresh_region_each_frame = refresh_region_each_frame
 
-        self.sct                    = mss.mss()
-        self.screen_region          = self._get_window_region()
-        if self.screen_region is None:
-            print("Entered error and ran screen region is None")
+        # 1. Obter o identificador único (HWND) da janela
+        self.hwnd = self._get_window_hwnd()
+        if not self.hwnd:
+            logger_process.error(f"Janela contendo '{window_title}' não foi encontrada.")
             raise RuntimeError(f"Window with title containing '{window_title}' not found.")
 
-        self.frame_shape            = self._init_frame_shape()
-        self.fps                    = 15
-        self.fps_resampled          = 30
-        self.max_frames             = self.fps_resampled * 30
-        self.frame_counter          = 0
-        self.last_frame_time        = None
-        self.timestamps             = deque(maxlen=self.max_frames)
-        self.capture_flag           = True
+        # 2. Obter dimensões internas da janela (Client Area)
+        self.width, self.height = self._get_window_dimensions()
 
-    def _get_window_region(self):
-        print("Entered _get_window_region with title:", repr(self.window_title))
-        if not self.window_title:
-            logger_process.error("WindowCaptureVideoSource: window_title is empty or None.")
-            return None
+        self.frame_shape = (self.width, self.height)
+        self.fps = 15
+        self.fps_resampled = 30
+        self.max_frames = self.fps_resampled * 30
+        self.frame_counter = 0
+        self.last_frame_time = None
+        self.timestamps = deque(maxlen=self.max_frames)
+        self.capture_flag = True
 
-        all_windows = gw.getAllWindows()
-        print("ALL WINDOWS CONSIDERED IN VIDEO SOURCE:")
-        for w in all_windows:
-            print(repr(w), '->', w.title)
+    def _get_window_hwnd(self):
+        """Procura o HWND da janela cujo título contém a string alvo"""
+        hwnd_target = []
 
-        print("GET SPECIFIC WINDOWS WITH TITLE CONTAINING:", repr(self.window_title))
-        windows = gw.getWindowsWithTitle(self.window_title)
-        if not windows:
-            return None
+        def callback(hwnd, extra):
+            if win32gui.IsWindowVisible(hwnd):
+                title = win32gui.GetWindowText(hwnd)
+                if self.window_title.lower() in title.lower():
+                    hwnd_target.append(hwnd)
+            return True
 
-        win = windows[0]
+        win32gui.EnumWindows(callback, None)
+        
+        if hwnd_target:
+            win = hwnd_target[0]
+            # Se estiver minimizada, temos de restaurar (caso contrário o Windows congela o buffer)
+            if win32gui.IsIconic(win):
+                win32gui.ShowWindow(win, win32con.SW_RESTORE)
+            return win
+        return None
 
-        # If minimized, restore so content is drawn
-        if win.isMinimized:
-            win.restore()
-
-        # Optionally bring it to front (may help with some apps)
-        try:
-            win.activate()
-        except Exception:
-            pass
-
-        left, top = win.left, win.top
-        width, height = win.width, win.height
-
-        # mss expects dict: {"top": ..., "left": ..., "width": ..., "height": ...}
-        return {
-            "left":   int(left),
-            "top":    int(top),
-            "width":  int(width),
-            "height": int(height),
-        }
-
-    def _init_frame_shape(self):
-        return (self.screen_region["width"], self.screen_region["height"])
+    def _get_window_dimensions(self):
+        """Obtém o tamanho real da área útil da janela"""
+        _, _, width, height = win32gui.GetClientRect(self.hwnd)
+        # Proteção contra janelas de tamanho nulo
+        return max(width, 1), max(height, 1)
 
     def _update_timestamps(self, start_time):
         current_time = time.time()
@@ -241,31 +234,63 @@ class WindowCaptureVideoSource(VideoSource):
         timestamp = current_time - start_time
         self.timestamps.append(timestamp)
 
+    def _capture_single_frame(self):
+        """Acede diretamente ao contexto gráfico da janela em VRAM e extrai o frame via ctypes"""
+        import ctypes
+        
+        try:
+            # Obter contextos de dispositivo (DC)
+            hwnd_dc = win32gui.GetWindowDC(self.hwnd)
+            mfc_dc = win32ui.CreateDCFromHandle(hwnd_dc)
+            save_dc = mfc_dc.CreateCompatibleDC()
+
+            # Criar um bitmap compatível para receber os pixéis
+            bitmap = win32ui.CreateBitmap()
+            bitmap.CreateCompatibleBitmap(mfc_dc, self.width, self.height)
+            save_dc.SelectObject(bitmap)
+
+            # SOLUÇÃO VIA CTYPES: Chamar a função nativa do Windows diretamente da DLL user32
+            # O parâmetro 2 é a flag PW_RENDERFULLCONTENT
+            user32 = ctypes.windll.user32
+            result = user32.PrintWindow(self.hwnd, save_dc.GetSafeHdc(), 2)
+
+            # Converter para array NumPy (Formato nativo BGRA)
+            bmpinfo = bitmap.GetInfo()
+            bmpstr = bitmap.GetBitmapBits(True)
+            frame = np.frombuffer(bmpstr, dtype=np.uint8)
+            frame.shape = (bmpinfo['bmHeight'], bmpinfo['bmWidth'], 4)
+
+            # Limpar rigorosamente recursos da memória gráfica para evitar Memory Leaks
+            win32gui.DeleteObject(bitmap.GetHandle())
+            save_dc.DeleteDC()
+            mfc_dc.DeleteDC()
+            win32gui.ReleaseDC(self.hwnd, hwnd_dc)
+
+            if result == 1: # Sucesso na captura do buffer interno pela DLL do Windows
+                return frame
+            return None
+        except Exception as e:
+            logger_process.error(f"Erro na captura nativa de background (ctypes): {e}")
+            return None
+
     def get_frames(self):
         start_time = time.time()
 
-        # Pre-allocate memory for the frame (BGRA, like ScreenCaptureVideoSource)
-        frame = np.zeros(
-            (self.screen_region["height"], self.screen_region["width"], 4),
-            dtype=np.uint8,
-        )
-
         while self.capture_flag:
             if self.refresh_region_each_frame:
-                # Re-query window position/size (e.g., if user moves or resizes it)
-                region = self._get_window_region()
-                if region is not None:
-                    self.screen_region = region
+                # Se o utilizador esticar ou redimensionar a janela do Zoom/Teams
+                self.width, self.height = self._get_window_dimensions()
 
-            sct_img = self.sct.grab(self.screen_region)
-            np.copyto(frame, np.array(sct_img, dtype=np.uint8))
+            frame = self._capture_single_frame()
 
             if frame is not None:
+                self.frame_counter += 1
                 self._update_timestamps(start_time)
                 yield frame
             else:
-                logger_process.error("Failed to capture frame.")
-                break
+                logger_process.error("Failed to capture frame from native buffer.")
+                time.sleep(0.033) # Evita sobrecarga se a janela fechar abruptamente
+                continue
 
     def get_current_duration(self):
         if len(self.timestamps) == 0:
@@ -277,7 +302,6 @@ class WindowCaptureVideoSource(VideoSource):
 
     def close_cap(self):
         self.capture_flag = False
-        self.sct.close()
 
 
 class CameraVideoSource(VideoSource):

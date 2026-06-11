@@ -92,6 +92,7 @@ class MultiModalProcessor:
             self.temp_research_data.update(self.video_processor.get_models_performance(self.subject_data))
             self.temp_research_data.update(self.video_processor.get_models_configs())
             logger_process.debug(f"Video features added to research data: {self.video_processor.get_video_features().keys()}")
+            logger_process.debug(f"Testing values to attributed keys: {self.video_processor.get_video_features()}")
         if self.audio_processor:
             self.temp_research_data.update(self.audio_processor.get_features())
             logger_process.debug(f"Audio features added to research data: {self.audio_processor.get_features().keys()}")        

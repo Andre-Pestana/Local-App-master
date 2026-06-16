@@ -98,22 +98,6 @@ if __name__ == "__main__":
                 
                 selected_window_title = target_win.title
 
-                # 1. PUSH FORWARD: Ensure it's visible before region selection
-                target_win.activate()
-                target_win.restore()
-                
-                # 2. DEFINE REGION: Now the user draws the box ON that window
-                reply = QMessageBox.question(None, "Region Selector", 
-                                            "Define capture region within this window?")
-                if reply == QMessageBox.Yes:
-                    region_dialog = ScreenRegionSelector()
-                    if region_dialog.exec_() == QDialog.Accepted:
-                        selected_region = region_dialog.get_region()
-                        
-                        # IMPORTANT: Map the region relative to the window's top-left
-                        # So if the window moves, the capture area moves with it.
-                        selected_region['base_x'] = win_rect.left
-                        selected_region['base_y'] = win_rect.top
             else:
                 sys.exit() # User cancelled
         

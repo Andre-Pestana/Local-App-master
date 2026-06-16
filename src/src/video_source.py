@@ -1,6 +1,6 @@
 """
 Filename: video_source.py
-Author: Diogo Ramalho
+Authors: Diogo Ramalho, André Pestana
 
 Copyright (C) 2023 Diogo Ramalho
 
@@ -173,9 +173,8 @@ from windows_capture import WindowsCapture, Frame, InternalCaptureControl
 
 class WindowCaptureVideoSource(VideoSource):
     """
-    Captura os frames diretamente do buffer interno da janela pelo título,
-    permitindo que a janela fique tapada por outras (background capture).
-    Não usa mss nem coordenadas globais do ecrã.
+    Class to capture frames from a specific window by its title while
+    allowing the window to be covered by others (background capture).
     """
     def __init__(self, window_title: str, refresh_region_each_frame: bool = False,
                  file_path=None, camera_index=0, screen_region=None):
@@ -183,16 +182,16 @@ class WindowCaptureVideoSource(VideoSource):
         self.window_title = window_title
         self.refresh_region_each_frame = refresh_region_each_frame
 
-        # 1. Obter o identificador único (HWND) da janela ANTES de usar
+        # Window handle
         self.hwnd = self._get_window_hwnd()
         if not self.hwnd:
             logger_process.error(f"Janela contendo '{window_title}' não foi encontrada.")
             raise RuntimeError(f"Window with title containing '{window_title}' not found.")
 
-        # 2. Obter dimensões internas da janela (Client Area) para saber o tamanho do Bitmap
+        # Internal window dimensions
         self.width, self.height = self._get_window_dimensions()
 
-        # 3. Alocação PERSISTENTE de memória gráfica na inicialização (Ganho de FPS)
+        # Memory allocation for capturing frames
         self.hwnd_dc = win32gui.GetWindowDC(self.hwnd)
         self.mfc_dc = win32ui.CreateDCFromHandle(self.hwnd_dc)
         self.save_dc = self.mfc_dc.CreateCompatibleDC()
@@ -201,7 +200,7 @@ class WindowCaptureVideoSource(VideoSource):
         self.bitmap.CreateCompatibleBitmap(self.mfc_dc, self.width, self.height)
         self.save_dc.SelectObject(self.bitmap)
 
-        # 4. Inicialização de metadados da sessão
+        # Session Metadata
         self.frame_shape = (self.width, self.height)
         self.fps = 15
         self.fps_resampled = 30
@@ -212,7 +211,7 @@ class WindowCaptureVideoSource(VideoSource):
         self.capture_flag = True
 
     def _get_window_hwnd(self):
-        """Procura o HWND da janela cujo título contém a string alvo"""
+        """Searches for the HWND of the window whose title contains the target string"""
         hwnd_target = []
 
         def callback(hwnd, extra):
@@ -232,7 +231,7 @@ class WindowCaptureVideoSource(VideoSource):
         return None
 
     def _get_window_dimensions(self):
-        """Obtém o tamanho real da área útil da janela"""
+        """Obtains the actual size of the window's client area, which is necessary for accurate frame capture."""
         _, _, width, height = win32gui.GetClientRect(self.hwnd)
         return max(width, 1), max(height, 1)
 
@@ -250,12 +249,10 @@ class WindowCaptureVideoSource(VideoSource):
     def _capture_single_frame(self):
         import ctypes
         try:
-            # Chama a função nativa diretamente usando os contextos pré-alocados no __init__
             user32 = ctypes.windll.user32
             result = user32.PrintWindow(self.hwnd, self.save_dc.GetSafeHdc(), 2)
 
             if result == 1:
-                # Extrai os bits diretamente do bitmap persistente (Operação ultra-rápida na RAM)
                 bmpinfo = self.bitmap.GetInfo()
                 bmpstr = self.bitmap.GetBitmapBits(True)
                 frame = np.frombuffer(bmpstr, dtype=np.uint8)
@@ -271,11 +268,9 @@ class WindowCaptureVideoSource(VideoSource):
 
         while self.capture_flag:
             if self.refresh_region_each_frame:
-                # Se houver redimensionamento, o buffer antigo do bitmap torna-se inválido!
                 new_w, new_h = self._get_window_dimensions()
                 if new_w != self.width or new_h != self.height:
                     self.width, self.height = new_w, new_h
-                    # Realocar o tamanho do bitmap dinamicamente para evitar distorção de memória
                     self.bitmap.CreateCompatibleBitmap(self.mfc_dc, self.width, self.height)
                     self.save_dc.SelectObject(self.bitmap)
 
@@ -308,6 +303,7 @@ class WindowCaptureVideoSource(VideoSource):
             logger_process.debug("Recursos do buffer gráfico liberados com sucesso.")
         except Exception as e:
             logger_process.error(f"Erro ao libertar recursos de vídeo: {e}")
+
 
 
 class CameraVideoSource(VideoSource):

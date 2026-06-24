@@ -201,7 +201,14 @@ class AudioProcessor:
         'hnr': self.hnr[0],
         'formant1': self.formant1[0],
         'formant2': self.formant2[0],
-        'formant3': self.formant3[0]
+        'formant3': self.formant3[0],
+
+        # Raw values for research mode
+        'pitch_raw': F0_data[0],       # Valor bruto de Pitch do buffer atual
+        'pitch_sd_raw': F0_data[1],    # Desvio padrão bruto do buffer atual
+        'jitter_raw': js_data[0],      # Jitter bruto do buffer atual
+        'shimmer_raw': js_data[1],    # Shimmer bruto do buffer atual
+        'hnr_raw': hnr_data
         }
 
         return feature_data

@@ -64,9 +64,14 @@ class MicrophoneAudioSource(AudioSource):
         """
 
         self.samplerate    = samplerate
+        print(f"Initializing MicrophoneAudioSource with samplerate: {samplerate}, channels: {channels}, format: {format}, frames_per_buffer: {frames_per_buffer}, device index: {index}")
         self.buffer        = []
         self.activity_list = []
         self.collect       = False
+
+        # Buffer to hold all frames for the current session (used for saving to file) and testing purposes
+        self.all_session_frames = []
+        self.format_str = format 
 
         # Load the VAD model
         self.vad_model, _ = torch.hub.load(repo_or_dir="snakers4/silero-vad",
@@ -97,6 +102,9 @@ class MicrophoneAudioSource(AudioSource):
             audio_chunk = indata.copy().flatten()
             self.buffer.extend(audio_chunk)
                 
+            # Store the entire session frames for testing purposes
+            self.all_session_frames.append(audio_chunk)
+
             # Queue chunk for VAD processing 
             self.vad_queue.put(audio_chunk.copy())
 
@@ -152,6 +160,22 @@ class MicrophoneAudioSource(AudioSource):
         self.activity_list.clear() 
         
         return buffer_data, activity_data
+
+    def get_all_recorded_data(self):
+        """ Retorna todos os bytes de áudio acumulados ao longo de toda a sessão """
+        if not self.all_session_frames:
+            return b""
+        
+        # Concatenate all frames into a single array
+        full_signal = np.concatenate(self.all_session_frames)
+        
+        # Convert to int16 if captured in float32
+        if self.format_str == 'float32':
+            int16_signal = (full_signal * 32767.0).astype(np.int16)
+            return int16_signal.tobytes()
+        
+        # Se já for int16, basta extrair os bytes diretamente
+        return full_signal.tobytes()
 
     def close_stream(self):
         """Terminate the audio stream."""

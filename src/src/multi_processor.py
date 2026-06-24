@@ -16,6 +16,8 @@ from datetime import datetime
 import numpy as np
 import csv as csv
 from PyQt5.QtCore import QTimer
+import csv
+import os
 
 from app.main_window import MainWindow
 from input_windows import StopControlWindow
@@ -53,6 +55,8 @@ class MultiModalProcessor:
         self.save_plots      = save_plots
         self.generate_report = generate_report
 
+        self.elapsed_seconds = 0.0
+
         self.window = MainWindow(self.subject_data)
         if show_main_ui:
             self.window.show()
@@ -68,9 +72,9 @@ class MultiModalProcessor:
                 self.research_filepath = self._initialize_research_file()
 
             # Set up the timer to save research data periodically
-            self.research_timer = QTimer()
-            self.research_timer.setInterval(round(research_interval*4000/3))  # Save every 15 seconds by default
-            self.research_timer.timeout.connect(self.save_research_data)
+            # self.research_timer = QTimer()
+            # self.research_timer.setInterval(round(research_interval*4000/3))  
+            # self.research_timer.timeout.connect(self.save_research_data)
         self.control_window = StopControlWindow(self.close)
 
 
@@ -84,42 +88,80 @@ class MultiModalProcessor:
 
     def save_research_data(self):
         """Write feature data to a text file for research purposes"""
-        logger_process.debug(f"(frame {self.video_source.frame_counter}): Saving data to research file...")
+        logger_process.debug(f"(frame {self.video_source.frame_counter}): Preparing data for research file...")
 
-        #Extract Research Data
+        # 1. Recolha eficiente dos dicionários (guardar em variáveis locais para evitar chamadas triplas)
+        flat_data = {}
+        
         if self.video_processor:
-            self.temp_research_data.update(self.video_processor.get_video_features())
-            self.temp_research_data.update(self.video_processor.get_models_performance(self.subject_data))
-            self.temp_research_data.update(self.video_processor.get_models_configs())
-            logger_process.debug(f"Video features added to research data: {self.video_processor.get_video_features().keys()}")
-            logger_process.debug(f"Testing values to attributed keys: {self.video_processor.get_video_features()}")
+            video_feats = self.video_processor.get_video_features()
+            models_perf = self.video_processor.get_models_performance(self.subject_data)
+            models_conf = self.video_processor.get_models_configs()
+            
+            # Unificar e registar logs de forma limpa
+            flat_data.update(video_feats)
+            flat_data.update(models_perf)
+            flat_data.update(models_conf)
+            
+            logger_process.debug(f"Video features captured: {list(video_feats.keys())}")
+            
         if self.audio_processor:
-            self.temp_research_data.update(self.audio_processor.get_features())
-            logger_process.debug(f"Audio features added to research data: {self.audio_processor.get_features().keys()}")        
-        if not self.temp_research_data:
+            audio_feats = self.audio_processor.get_features()
+            flat_data.update(audio_feats)
+            logger_process.debug(f"Audio features captured: {list(audio_feats.keys())}")        
+
+        if not flat_data:
             return
 
-        #Create file with headers if not exists
-        import os
-        if not os.path.exists(self.research_filepath):           
-            headers = ["video_id", "timestamp_start","timestamp_end","timestamp_log"]
-            for feature, metadata in self.temp_research_data.items():
-                for item in metadata:
-                    headers.append(f"{feature}_{item}")
+        # 2. Construir a linha final mapeada por chaves (Metadados base + Features)
+        # Usamos prefixos explícitos para saberes a origem de cada coluna no teu dataset final
+        current_start = self.elapsed_seconds
+        current_end = self.elapsed_seconds + 2.0
+        self.elapsed_seconds += 2.0
 
-            with open(self.research_filepath, 'w', newline='') as csvfile:
-                writer = csv.writer(csvfile)
-                writer.writerow(headers)
-            logger_process.debug(f"File created: {self.research_filepath}")
+
+        row_to_write = {
+            "subject_id": self.subject_data.get("subject_id", "unknown"),
+            "timestamp_start": current_start,
+            "timestamp_end": current_end,
+            "timestamp_log": datetime.now().isoformat()
+        }
         
-        # Insert new rows
-        row_data = [self.subject_data.get("subject_id"), self.start_time, self.end_time, datetime.now().isoformat()]
-        for _, metadata in self.temp_research_data.items():
-            for metadata_value in metadata.values():
-                row_data.append(metadata_value)
-        with open(self.research_filepath, 'a', newline='') as csvfile:
-            writer = csv.writer(csvfile)
-            writer.writerow(row_data)
+        # Aplanar os dicionários aninhados se as funções devolverem sub-dicionários,
+        # ou mapear diretamente se já vierem como chave-valor simples.
+        for feature_name, content in flat_data.items():
+            if isinstance(content, dict):
+                for sub_key, value in content.items():
+                    row_to_write[f"{feature_name}_{sub_key}"] = value
+            else:
+                row_to_write[feature_name] = content
+
+        # 3. Determinar os cabeçalhos com base nas chaves do dicionário gerado
+        headers = list(row_to_write.keys())
+
+        # 4. Escrita Segura no Ficheiro (Garante alinhamento mesmo se chaves sumirem no futuro)
+        file_exists = os.path.exists(self.research_filepath)
+        
+        try:
+            # Se não existir, criamos e escrevemos o cabeçalho estático
+            if not file_exists:
+                with open(self.research_filepath, 'w', newline='', encoding='utf-8') as csvfile:
+                    writer = csv.DictWriter(csvfile, fieldnames=headers)
+                    writer.writeheader()
+                logger_process.info(f"New research CSV file created with headers: {self.research_filepath}")
+
+            # Se houver novas colunas dinâmicas que não existiam no ficheiro original,
+            # o DictWriter com 'extrasaction=ignore' protege o script de rebentar.
+            with open(self.research_filepath, 'a', newline='', encoding='utf-8') as csvfile:
+                # Recuperamos os cabeçalhos originais do ficheiro para não corromper o formato existente
+                with open(self.research_filepath, 'r', encoding='utf-8') as rf:
+                    existing_headers = next(csv.reader(rf))
+                
+                writer = csv.DictWriter(csvfile, fieldnames=existing_headers, extrasaction='ignore')
+                writer.writerow(row_to_write)
+                
+        except Exception as e:
+            logger_process.error(f"Error saving research data to CSV: {e}")
 
 
     def setup_video_processor(self, video_source_type, file_path, camera_index, screen_region, window_title=None, **kwargs):
@@ -198,6 +240,8 @@ class MultiModalProcessor:
                 self.window.ft_displayer.update_audio_labels(feature_data)
                 speech_rate = feature_data.get('speech_rate', 0)
 
+            if self.research_mode:
+                self.save_research_data()
 
     
     def start_processing(self):
@@ -208,8 +252,8 @@ class MultiModalProcessor:
         self.control_window.show()
         
         # Start research data collection if enabled
-        if self.research_mode:
-            self.research_timer.start()
+        #if self.research_mode:
+            #self.research_timer.start()
             
         # Start audio collection and processing
         if self.audio_source:
@@ -252,16 +296,48 @@ class MultiModalProcessor:
 
         self.running = False
         self.end_time = datetime.now().isoformat()
-        
+
+        #Modification to save the entire session audio data for research purposes
+        if self.audio_source and self.research_mode:
+            try:
+                import wave
+                # Verifica se o método que criámos existe no objeto atual
+                if hasattr(self.audio_source, 'get_all_recorded_data'):
+                    audio_bytes = self.audio_source.get_all_recorded_data()
+                    
+                    if audio_bytes:
+                        # Define o nome do áudio com base no nome do teu CSV de pesquisa
+                        # Ex: se o CSV for research_subject1.csv, o áudio será research_subject1_PC_GroundTruth.wav
+                        audio_gt_filepath = self.research_filepath.replace(".csv", "_PC_GroundTruth.wav")
+                        
+                        # Determinar a largura do sample em bytes
+                        # Se usares 'int16' são 2 bytes, se usares 'float32' são 4 bytes
+                        sample_width = 4 if getattr(self.audio_source, 'format_str', '') == 'float32' else 2
+                        
+                        with wave.open(audio_gt_filepath, 'wb') as wf:
+                            wf.setnchannels(1)  # Captura mono padrão da tua plataforma
+                            wf.setsampwidth(sample_width)
+                            wf.setframerate(self.audio_source.samplerate)
+                            logger_process.debug(f"Saving audio Ground-Truth to: {audio_gt_filepath} with sample width: {sample_width} bytes and samplerate: {self.audio_source.samplerate}")
+                            wf.writeframes(audio_bytes)
+                            
+                        logger_process.info(f"Sucesso: Áudio Ground-Truth do PC guardado em: {audio_gt_filepath}")
+            except Exception as audio_err:
+                logger_process.error(f"Erro ao exportar o áudio Ground-Truth do PC: {audio_err}")
+
+
+
         # Stop the audio timer if it's running
         if self.audio_timer and self.audio_timer.isActive():
             self.audio_timer.stop()
 
         # Stop the research timer if it's running and make a final update
-        if self.research_mode and self.research_timer and self.research_timer.isActive():
+        if self.research_mode: #and self.research_timer.isActive() and self.research_timer
             self.save_research_data()
-            self.research_timer.stop()
+            #self.research_timer.stop()
         
+        
+
         if self.audio_source:
             self.audio_source.close_stream()
 

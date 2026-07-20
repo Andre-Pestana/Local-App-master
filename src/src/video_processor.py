@@ -22,6 +22,8 @@ import landmark_predictor as lp
 import head_movement as mv
 import hrv as hr
 from config import logger_process
+import tracemalloc
+
 
 class VideoProcessor:
     """Main class responsible for processing the video."""
@@ -52,7 +54,11 @@ class VideoProcessor:
         self.print_interval   = 15
 
         self.video_source = video_source
-        
+        #Variables for memory profiling-------------------------------------
+        tracemalloc.start()
+        self.snapshot_prev = tracemalloc.take_snapshot()
+        #---------------------------------------------------------------------
+
         self.window = main_window
         self.ft_displayer = self.window.ft_displayer
 
@@ -91,6 +97,7 @@ class VideoProcessor:
         if self.window_manager:
             self._initialize_windows()
         self.source = self.video_source.type  
+        
 
     def show_values(self):
         """Periodically prints analysis features."""
@@ -211,13 +218,18 @@ class VideoProcessor:
         for frame in self.video_source.get_frames():
             self.video_source.frame_counter += 1
             current_video_time = self.video_source.timestamps[-1]
-
-            if (
+            """ if self.video_source.frame_counter % 200 == 0:
+                snapshot_curr = tracemalloc.take_snapshot()
+                top_stats = snapshot_curr.compare_to(self.snapshot_prev, 'lineno')
+                for stat in top_stats[:10]:
+                    logger_process.debug(str(stat))
+                self.snapshot_prev = snapshot_curr """
+            """ if (
                 current_video_time - self.last_print_time
                 >= self.print_interval
             ):
                 self.last_print_time = current_video_time
-                self.show_values()
+                self.show_values() """
             frame_gray = self.face_detector.make_gray(frame)
             faces      = self.face_detector.detect_face(frame) 
     

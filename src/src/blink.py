@@ -997,11 +997,15 @@ class BlinkSignals:
                     # == Step 0 - Get blink curve from queue ==
                     raw_blink_curve, time_deque, eye = blink_curves_processing_queue.get(timeout=0.1)
 
+                    if len(time_deque) > 1:
+                        actual_fps = 1.0 / np.mean(np.diff(time_deque))
+                    else:
+                        actual_fps = self.blink_curve_filter_fps
                     # == Step 1 - Apply low pass filter ==
                     filtered_curve = self._apply_low_pass_filter(
                         raw_blink_curve = raw_blink_curve,
                         cutoff_freq     = self.blink_curve_cutoff_freq,
-                        fps             = self.blink_curve_filter_fps,
+                        fps             = actual_fps,
                         order           = self.blink_curve_filter_order
                         )
                     if filtered_curve is None:

@@ -105,10 +105,10 @@ if __name__ == "__main__":
         video_config  = {'print_results': True}
         audio_config  = True
         research_mode = False
-        save_to_db    = False
+        save_to_db    = True 
         save_plots    = False
         main_ui       = False
-        generate_report = False
+        generate_report = True
 
         if research_options:
             research_dialog = ExtraSettingsWindow()

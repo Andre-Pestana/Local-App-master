@@ -1,6 +1,6 @@
 """
 Filename: hrv.py
-Authors: Diogo Ramalho, Pedro Constantino, João Prazeres and João Monteiro
+Authors: Diogo Ramalho, Pedro Constantino, João Prazeres, João Monteiro and André Pestana
 
 Copyright (C) 2023 Diogo Ramalho
 
@@ -277,8 +277,9 @@ class HRVFeatures:
             self.features_values["sdnn"]  = td_feat["sdnn"]
             self.features_values["rmssd"] = td_feat["rmssd"]
 
-            self.features_values["lf"]    = fd_feat["lfnu"]
-            self.features_values["hf"]    = fd_feat["hfnu"]
+            if np.isfinite(fd_feat["lfnu"]) and np.isfinite(fd_feat["hfnu"]):
+                self.features_values["lf"]    = fd_feat["lfnu"]
+                self.features_values["hf"]    = fd_feat["hfnu"]
 
             # Update the minmax and mean values
             self._time_counter += 1

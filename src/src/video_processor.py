@@ -21,8 +21,11 @@ import face_detector as fd
 import landmark_predictor as lp
 import head_movement as mv
 import hrv as hr
-from config import logger_process
+from config import logger_process, BASE_DIR
 import tracemalloc
+from datetime import datetime
+import os
+import csv
 
 
 class VideoProcessor:
@@ -42,7 +45,7 @@ class VideoProcessor:
         show_masked_face   = False,
         draw_landmarks     = True,
         file               = None,
-        resize_factor      = 0.5,
+        resize_factor      = 0.25,
         use_gpu            = False,
         landmark_smoothing = False
     ):
@@ -57,6 +60,9 @@ class VideoProcessor:
         #Variables for memory profiling-------------------------------------
         tracemalloc.start()
         self.snapshot_prev = tracemalloc.take_snapshot()
+        self._memory_log_path = os.path.join(BASE_DIR, "data", "metrics", "memory_trace.csv")
+        os.makedirs(os.path.dirname(self._memory_log_path), exist_ok=True)
+        self._memory_log_started = False
         #---------------------------------------------------------------------
 
         self.window = main_window
@@ -67,6 +73,7 @@ class VideoProcessor:
         self.analyze_hrv = analyze_hrv
 
         self.landmarks = None
+        self.last_face = None
 
         self.show_video        = show_video
         self.show_landmarks    = draw_landmarks
@@ -218,20 +225,44 @@ class VideoProcessor:
         for frame in self.video_source.get_frames():
             self.video_source.frame_counter += 1
             current_video_time = self.video_source.timestamps[-1]
-            """ if self.video_source.frame_counter % 200 == 0:
+            if self.video_source.frame_counter % 900 == 0:  # roughly every ~30-60s depending on fps, adjust to taste
                 snapshot_curr = tracemalloc.take_snapshot()
                 top_stats = snapshot_curr.compare_to(self.snapshot_prev, 'lineno')
-                for stat in top_stats[:10]:
-                    logger_process.debug(str(stat))
-                self.snapshot_prev = snapshot_curr """
-            """ if (
-                current_video_time - self.last_print_time
-                >= self.print_interval
-            ):
-                self.last_print_time = current_video_time
-                self.show_values() """
+
+                elapsed_min = round(self.video_source.timestamps[-1] / 60, 2) if self.video_source.timestamps else None
+                timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+                file_exists = os.path.exists(self._memory_log_path)
+                with open(self._memory_log_path, "a", newline="", encoding="utf-8") as f:
+                    writer = csv.writer(f)
+                    if not file_exists and not self._memory_log_started:
+                        writer.writerow(["timestamp", "elapsed_min", "frame_counter", "rank", "file_line", "size_diff_kb", "size_total_kb", "count_diff"])
+                    self._memory_log_started = True
+
+                    for rank, stat in enumerate(top_stats[:10], start=1):
+                        writer.writerow([
+                            timestamp,
+                            elapsed_min,
+                            self.video_source.frame_counter,
+                            rank,
+                            str(stat.traceback),
+                            round(stat.size_diff / 1024, 1),
+                            round(stat.size / 1024, 1),
+                            stat.count_diff,
+                        ])
+
+                self.snapshot_prev = snapshot_curr
+            #logger_process.info(f"FPS: {round(self.video_source.fps,2)}")
             frame_gray = self.face_detector.make_gray(frame)
-            faces      = self.face_detector.detect_face(frame) 
+            # Guardar a última face detetada e o contador
+            if self.video_source.frame_counter % 5 == 0 or self.last_face is None:
+                faces = self.face_detector.detect_face(frame)
+                if self.face_detector.exists_face(faces):
+                    self.last_face = self.face_detector.get_face(faces)
+                else:
+                    self.last_face = None
+
+            face = self.last_face
     
             if self.face_detector.exists_face(faces):
                 face = self.face_detector.get_face(faces)

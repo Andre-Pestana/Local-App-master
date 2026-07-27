@@ -169,71 +169,85 @@ class ScreenCaptureVideoSource(VideoSource):
         self.capture_flag = False
         self.sct.close()
 
+import time
+import queue
+from collections import deque
+
 from windows_capture import WindowsCapture, Frame, InternalCaptureControl
+from config import logger_process
+
 
 class WindowCaptureVideoSource(VideoSource):
     """
-    Class to capture frames from a specific window by its title while
-    allowing the window to be covered by others (background capture).
+    Captures frames from a specific window by title using the Windows.Graphics.Capture
+    API (via the `windows_capture` package) instead of GDI PrintWindow. This is GPU
+    composited, event-driven, and reliably captures occluded/background windows with
+    much lower CPU overhead than the previous BitBlt/PrintWindow approach.
     """
+
     def __init__(self, window_title: str, refresh_region_each_frame: bool = False,
                  file_path=None, camera_index=0, screen_region=None):
         self.type = "window_capture"
         self.window_title = window_title
+        # Kept only for interface/API compatibility with the old class - WGC's frame
+        # pool auto-adapts to window resizes, so this flag is no longer needed.
         self.refresh_region_each_frame = refresh_region_each_frame
 
-        # Window handle
-        self.hwnd = self._get_window_hwnd()
-        if not self.hwnd:
-            logger_process.error(f"Janela contendo '{window_title}' não foi encontrada.")
-            raise RuntimeError(f"Window with title containing '{window_title}' not found.")
-
-        # Internal window dimensions
-        self.width, self.height = self._get_window_dimensions()
-
-        # Memory allocation for capturing frames
-        self.hwnd_dc = win32gui.GetWindowDC(self.hwnd)
-        self.mfc_dc = win32ui.CreateDCFromHandle(self.hwnd_dc)
-        self.save_dc = self.mfc_dc.CreateCompatibleDC()
-
-        self.bitmap = win32ui.CreateBitmap()
-        self.bitmap.CreateCompatibleBitmap(self.mfc_dc, self.width, self.height)
-        self.save_dc.SelectObject(self.bitmap)
-
-        # Session Metadata
-        self.frame_shape = (self.width, self.height)
-        self.fps = 15
-        self.fps_resampled = 30
-        self.max_frames = self.fps_resampled * 30
-        self.frame_counter = 0
+        # === Session metadata - identical shape to the previous implementation ===
+        self.fps             = 15
+        self.fps_resampled   = 30
+        self.max_frames      = self.fps_resampled * 30
+        self.frame_counter   = 0
         self.last_frame_time = None
-        self.timestamps = deque(maxlen=self.max_frames)
-        self.capture_flag = True
+        self.timestamps      = deque(maxlen=self.max_frames)
+        self.capture_flag    = True
+        self.frame_shape     = None  # populated once the first frame arrives
 
-    def _get_window_hwnd(self):
-        """Searches for the HWND of the window whose title contains the target string"""
-        hwnd_target = []
+        # Thread-safe hand-off between the WGC callback thread and get_frames().
+        # maxsize=1 means we always process the freshest frame rather than backing
+        # up frames if the analysis pipeline runs slower than the capture rate.
+        self._frame_queue = queue.Queue(maxsize=1)
+        self._capture_control = None
 
-        def callback(hwnd, extra):
-            if win32gui.IsWindowVisible(hwnd):
-                title = win32gui.GetWindowText(hwnd)
-                if self.window_title.lower() in title.lower():
-                    hwnd_target.append(hwnd)
-            return True
+        self._setup_capture()
 
-        win32gui.EnumWindows(callback, None)
-        
-        if hwnd_target:
-            win = hwnd_target[0]
-            if win32gui.IsIconic(win):
-                win32gui.ShowWindow(win, win32con.SW_RESTORE)
-            return win
-        return None
+    def _setup_capture(self):
+        """Configures and starts the WGC session on its own background thread."""
 
-    def _get_window_dimensions(self):
-        """Obtains the actual size of the window's client area, which is necessary for accurate frame capture."""
-        _, _, width, height = win32gui.GetClientRect(self.hwnd)
-        return max(width, 1), max(height, 1)
+        self.capture = WindowsCapture(
+            cursor_capture=False,
+            draw_border=False,
+            window_name=self.window_title,
+        )
+
+        @self.capture.event
+        def on_frame_arrived(frame: Frame, capture_control: InternalCaptureControl):
+            if not self.capture_flag:
+                capture_control.stop()
+                return
+
+            # frame.frame_buffer is only valid for the callback's duration, so copy it.
+            buf = frame.frame_buffer.copy()  # BGRA, shape (height, width, 4)
+
+            if self.frame_shape is None:
+                self.frame_shape = (buf.shape[1], buf.shape[0])  # (width, height)
+
+            # Drop a stale queued frame instead of blocking the capture thread.
+            if self._frame_queue.full():
+                try:
+                    self._frame_queue.get_nowait()
+                except queue.Empty:
+                    pass
+            self._frame_queue.put(buf)
+
+        @self.capture.event
+        def on_closed():
+            logger_process.debug("windows_capture session closed.")
+            self.capture_flag = False
+
+        # start_free_threaded() returns immediately and runs capture on a background
+        # thread, unlike start() which blocks the calling thread.
+        self._capture_control = self.capture.start_free_threaded()
 
     def _update_timestamps(self, start_time):
         current_time = time.time()
@@ -242,48 +256,19 @@ class WindowCaptureVideoSource(VideoSource):
             if delta > 0:
                 self.fps = 1 / delta
         self.last_frame_time = current_time
-
-        timestamp = current_time - start_time
-        self.timestamps.append(timestamp)
-
-    def _capture_single_frame(self):
-        import ctypes
-        try:
-            user32 = ctypes.windll.user32
-            result = user32.PrintWindow(self.hwnd, self.save_dc.GetSafeHdc(), 2)
-
-            if result == 1:
-                bmpinfo = self.bitmap.GetInfo()
-                bmpstr = self.bitmap.GetBitmapBits(True)
-                frame = np.frombuffer(bmpstr, dtype=np.uint8)
-                frame.shape = (bmpinfo['bmHeight'], bmpinfo['bmWidth'], 4)
-                return frame
-            return None
-        except Exception as e:
-            logger_process.error(f"Erro na captura otimizada: {e}")
-            return None
+        self.timestamps.append(current_time - start_time)
 
     def get_frames(self):
         start_time = time.time()
 
         while self.capture_flag:
-            if self.refresh_region_each_frame:
-                new_w, new_h = self._get_window_dimensions()
-                if new_w != self.width or new_h != self.height:
-                    self.width, self.height = new_w, new_h
-                    self.bitmap.CreateCompatibleBitmap(self.mfc_dc, self.width, self.height)
-                    self.save_dc.SelectObject(self.bitmap)
-
-            frame = self._capture_single_frame()
-
-            if frame is not None:
-                self.frame_counter += 1
-                self._update_timestamps(start_time)
-                yield frame
-            else:
-                logger_process.error("Failed to capture frame from native buffer.")
-                time.sleep(0.033)
+            try:
+                frame = self._frame_queue.get(timeout=0.5)
+            except queue.Empty:
                 continue
+
+            self._update_timestamps(start_time)
+            yield frame
 
     def get_current_duration(self):
         if len(self.timestamps) == 0:
@@ -296,15 +281,10 @@ class WindowCaptureVideoSource(VideoSource):
     def close_cap(self):
         self.capture_flag = False
         try:
-            win32gui.DeleteObject(self.bitmap.GetHandle())
-            self.save_dc.DeleteDC()
-            self.mfc_dc.DeleteDC()
-            win32gui.ReleaseDC(self.hwnd, self.hwnd_dc)
-            logger_process.debug("Recursos do buffer gráfico liberados com sucesso.")
+            if self._capture_control is not None:
+                self._capture_control.stop()
         except Exception as e:
             logger_process.error(f"Erro ao libertar recursos de vídeo: {e}")
-
-
 
 class CameraVideoSource(VideoSource):
     """

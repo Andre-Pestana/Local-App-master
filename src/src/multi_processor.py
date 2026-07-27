@@ -18,6 +18,7 @@ import csv as csv
 from PyQt5.QtCore import QTimer
 import csv
 import os
+import sqlite3
 
 from app.main_window import MainWindow
 from input_windows import StopControlWindow
@@ -26,6 +27,14 @@ from dataprep_report import DataPrep
 
 # Get base directory
 from config import BASE_DIR, logger_process
+
+BIOSIGNAL_REFERENCE_RANGES = {
+    "blink_rate": (8, 30),
+    "heart_rate": (50, 110),
+    "pitch":      (70, 300),
+    "jitter":     (0, 1.5),
+    "shimmer":    (0, 6.0),
+}
 
 class MultiModalProcessor:
     """Manages and coordinates video and audio processing"""
@@ -56,6 +65,9 @@ class MultiModalProcessor:
         self.generate_report = generate_report
 
         self.elapsed_seconds = 0.0
+        self.biofeedback_timer = None
+        self.calibrated_ranges = {}   # key -> (low, high), built from past sessions
+        self.has_baseline      = False
 
         self.window = MainWindow(self.subject_data)
         if show_main_ui:
@@ -75,7 +87,14 @@ class MultiModalProcessor:
             # self.research_timer = QTimer()
             # self.research_timer.setInterval(round(research_interval*4000/3))  
             # self.research_timer.timeout.connect(self.save_research_data)
+
+
         self.control_window = StopControlWindow(self.close)
+        self._load_historical_ranges()
+        if not self.has_baseline:
+            self.control_window.update_biofeedback(
+                0, "Sem histórico", "Primeira sessão — ainda sem valores de referência."
+            )
 
 
     def _initialize_research_file(self):
@@ -85,6 +104,123 @@ class MultiModalProcessor:
 
         return f"{BASE_DIR}/data/research/research_{subject_id}_{timestamp}.csv" 
     
+    def _load_historical_ranges(self, k=2.0, min_sessions=2):
+        """Builds this subject's personal reference ranges from past sessions."""
+        self.calibrated_ranges = {}
+        subject_id = self.subject_data.get("subject_id")
+        if not subject_id:
+            return
+
+        db_path = "./src/static/biomarkers.db"
+        try:
+            with sqlite3.connect(db_path) as conn:
+                cursor = conn.cursor()
+                cursor.execute("""
+                    SELECT b.biomarker_name, r.mean_value
+                    FROM raw_values r
+                    JOIN biomarker_names b ON b.biomarker_id = r.biomarker_id
+                    WHERE r.subject_id = ?
+                """, (subject_id,))
+                rows = cursor.fetchall()
+        except Exception as e:
+            logger_process.error(f"Could not load historical biosignal data: {e}")
+            return
+
+        if not rows:
+            logger_process.info(f"No historical sessions for subject {subject_id}.")
+            return
+
+        grouped = {}
+        for name, value in rows:
+            try:
+                grouped.setdefault(name, []).append(float(value))
+            except (TypeError, ValueError):
+                continue
+
+        for name, values in grouped.items():
+            if len(values) < min_sessions:
+                continue
+            key = self._biomarker_name_to_key(name)
+            if key is None:
+                continue
+
+            arr = np.array(values)
+            mean, std = arr.mean(), arr.std()
+            low, high = mean - k * std, mean + k * std
+
+            pop_low, pop_high = BIOSIGNAL_REFERENCE_RANGES.get(key, (low, high))
+            low, high = max(low, pop_low), min(high, pop_high)
+            self.calibrated_ranges[key] = (low, high)
+
+        self.has_baseline = bool(self.calibrated_ranges)
+
+    @staticmethod
+    def _biomarker_name_to_key(db_name):
+        """Maps the DB's biomarker_name to the live feature keys. Adjust to match your data."""
+        mapping = {
+            "Taxa de Piscar": "blink_rate",
+            "Frequência Cardíaca": "heart_rate",
+            "Pitch": "pitch",
+            "Jitter": "jitter",
+            "Shimmer": "shimmer",
+        }
+        return mapping.get(db_name)
+
+    def _collect_current_signals(self):
+        """Reads the latest available value for each tracked signal."""
+        values = {}
+        try:
+            if self.video_processor:
+                video_feats = self.video_processor.get_video_features()
+                if "blink_rate" in video_feats:
+                    values["blink_rate"] = video_feats["blink_rate"]
+                hrv_obj = getattr(self.video_processor, "hrv", None)
+                hr_value = getattr(hrv_obj, "hr", None) or getattr(hrv_obj, "heart_rate", None)
+                if hr_value is not None:
+                    values["heart_rate"] = hr_value
+            if self.audio_processor:
+                for key in ("pitch", "jitter", "shimmer"):
+                    raw = getattr(self.audio_processor, key, None)
+                    if raw:
+                        values[key] = raw[0]
+        except Exception as e:
+            logger_process.error(f"Error collecting signals: {e}")
+        return values
+
+    @staticmethod
+    def _check_range(value, low, high):
+        if low <= value <= high:
+            return 0
+        margin = (high - low) * 0.15
+        if (low - margin) <= value <= (high + margin):
+            return 1
+        return 2
+
+    def _evaluate_biosignals(self):
+        """Compares live values to the subject's baseline and updates the light."""
+        if not self.has_baseline:
+            return
+
+        values = self._collect_current_signals()
+        alerts = []
+        for key, value in values.items():
+            if value is None or np.isnan(value):
+                continue
+            low_high = self.calibrated_ranges.get(key)
+            if low_high is None:
+                continue
+            lvl = self._check_range(value, *low_high)
+            if lvl:
+                alerts.append((lvl, f"{key.replace('_', ' ').capitalize()} fora do valor habitual ({value:.2f})"))
+
+        if alerts:
+            level, _ = max(alerts, key=lambda a: a[0])
+            message = "Verificar sinal" if level == 1 else "Desvio significativo"
+            details = "\n".join(f"- {desc}" for _, desc in alerts)
+        else:
+            level, message, details = 0, "Sinais normais", None
+
+        self.control_window.update_biofeedback(level, message, details)
 
     def save_research_data(self):
         """Write feature data to a text file for research purposes"""
@@ -113,12 +249,9 @@ class MultiModalProcessor:
         if not flat_data:
             return
 
-        # 2. Construir a linha final mapeada por chaves (Metadados base + Features)
-        # Usamos prefixos explícitos para saberes a origem de cada coluna no teu dataset final
         current_start = self.elapsed_seconds
         current_end = self.elapsed_seconds + 2.0
         self.elapsed_seconds += 2.0
-
 
         row_to_write = {
             "subject_id": self.subject_data.get("subject_id", "unknown"),
@@ -127,38 +260,65 @@ class MultiModalProcessor:
             "timestamp_log": datetime.now().isoformat()
         }
         
-        # Aplanar os dicionários aninhados se as funções devolverem sub-dicionários,
-        # ou mapear diretamente se já vierem como chave-valor simples.
-        for feature_name, content in flat_data.items():
-            if isinstance(content, dict):
-                for sub_key, value in content.items():
-                    row_to_write[f"{feature_name}_{sub_key}"] = value
-            else:
-                row_to_write[feature_name] = content
+        def flatten_dict(d, prefix=''):
+            items = {}
+            for k, v in d.items():
+                new_key = f"{prefix}_{k}" if prefix else k
+                if isinstance(v, dict):
+                    items.update(flatten_dict(v, new_key))
+                else:
+                    if isinstance(v, np.ndarray):
+                        items[new_key] = v.tolist()
+                    else:
+                        items[new_key] = v
+            return items
 
-        # 3. Determinar os cabeçalhos com base nas chaves do dicionário gerado
-        headers = list(row_to_write.keys())
+        flattened_features = flatten_dict(flat_data)
+        row_to_write.update(flattened_features)
 
-        # 4. Escrita Segura no Ficheiro (Garante alinhamento mesmo se chaves sumirem no futuro)
+        # 3. Escrita Ultrarrápida no Ficheiro (Sem leituras pesadas e sem reescritas!)
         file_exists = os.path.exists(self.research_filepath)
         
         try:
-            # Se não existir, criamos e escrevemos o cabeçalho estático
+            # Se o ficheiro não existe, cria de raiz com absolutamente tudo o que temos agora
             if not file_exists:
+                headers = list(row_to_write.keys())
                 with open(self.research_filepath, 'w', newline='', encoding='utf-8') as csvfile:
                     writer = csv.DictWriter(csvfile, fieldnames=headers)
                     writer.writeheader()
-                logger_process.info(f"New research CSV file created with headers: {self.research_filepath}")
-
-            # Se houver novas colunas dinâmicas que não existiam no ficheiro original,
-            # o DictWriter com 'extrasaction=ignore' protege o script de rebentar.
-            with open(self.research_filepath, 'a', newline='', encoding='utf-8') as csvfile:
-                # Recuperamos os cabeçalhos originais do ficheiro para não corromper o formato existente
-                with open(self.research_filepath, 'r', encoding='utf-8') as rf:
-                    existing_headers = next(csv.reader(rf))
+                    writer.writerow(row_to_write)
+                self._cached_headers = headers
+            else:
+                # Se já existe mas não temos a cache na memória, lê o cabeçalho existente UMA única vez
+                if not hasattr(self, '_cached_headers') or not self._cached_headers:
+                    with open(self.research_filepath, 'r', encoding='utf-8') as rf:
+                        self._cached_headers = next(csv.reader(rf))
                 
-                writer = csv.DictWriter(csvfile, fieldnames=existing_headers, extrasaction='ignore')
-                writer.writerow(row_to_write)
+                # VERIFICAÇÃO DINÂMICA: Apareceram sinais novos que não estão no cabeçalho do ficheiro?
+                new_keys = [k for k in row_to_write.keys() if k not in self._cached_headers]
+                
+                if new_keys:
+                    # Alerta controlado: detetámos o HRV ou o Áudio a entrar a meio do teste!
+                    logger_process.info(f"Adding new dynamic columns to CSV headers: {new_keys}")
+                    
+                    # Atualizamos a nossa cache em memória imediatamente
+                    self._cached_headers.extend(new_keys)
+                    
+                    # Lemos o ficheiro inteiro para atualizar a linha do cabeçalho (isto só acontece esporadicamente)
+                    with open(self.research_filepath, 'r', encoding='utf-8', newline='') as rf:
+                        csv_lines = list(csv.reader(rf))
+                    
+                    if csv_lines:
+                        csv_lines[0] = self._cached_headers # Substitui a linha 1 do CSV pelo cabeçalho expandido
+                        
+                        with open(self.research_filepath, 'w', encoding='utf-8', newline='') as wf:
+                            writer = csv.writer(wf)
+                            writer.writerows(csv_lines)
+                
+                # Escrita normal e instantânea da linha em modo append
+                with open(self.research_filepath, 'a', newline='', encoding='utf-8') as csvfile:
+                    writer = csv.DictWriter(csvfile, fieldnames=self._cached_headers, extrasaction='ignore')
+                    writer.writerow(row_to_write)
                 
         except Exception as e:
             logger_process.error(f"Error saving research data to CSV: {e}")
@@ -259,6 +419,13 @@ class MultiModalProcessor:
         if self.audio_source:
             self.audio_source.start_collecting()
             self.audio_timer.start()
+
+        # Start live biosignal feedback (traffic light)
+        if self.has_baseline:
+            self.biofeedback_timer = QTimer()
+            self.biofeedback_timer.setInterval(5000)  # check every 5s
+            self.biofeedback_timer.timeout.connect(self._evaluate_biosignals)
+            self.biofeedback_timer.start()
  
         # Start video processing 
         if self.video_processor:
@@ -336,7 +503,8 @@ class MultiModalProcessor:
             self.save_research_data()
             #self.research_timer.stop()
         
-        
+        if self.biofeedback_timer and self.biofeedback_timer.isActive():
+            self.biofeedback_timer.stop()
 
         if self.audio_source:
             self.audio_source.close_stream()
@@ -365,7 +533,12 @@ class MultiModalProcessor:
             try:
                 logger_process.debug("Generating report...")
                 report_data = DataPrep().create_report_dict(self.subject_data.get("subject_id"))
-                ReportGenerator().generate_report(report_data)
+                ReportGenerator().generate_report(
+                    report_data,
+                    session_start=self.start_time,
+                    session_end=self.end_time,
+                )
+
                 logger_process.debug("Report generated successfully.")
             except Exception as e:
                 logger_process.error(f"Error generating report: {e}")

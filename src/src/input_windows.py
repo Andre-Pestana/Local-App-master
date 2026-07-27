@@ -870,8 +870,8 @@ class ExtraSettingsWindow(QDialog):
             'analyze_hrv': True,
             'store_mov_signals': False,
             'print_results': False,
-            'show_video': True,
-            'show_blinks_window': True,
+            'show_video': False,
+            'show_blinks_window': False,
             'show_masked_face': False,
             'draw_landmarks': True,
             'resize_factor': '0.50', 
@@ -896,7 +896,7 @@ class ExtraSettingsWindow(QDialog):
         self.show_masked_face_cb.setChecked(defaults['show_masked_face'])
         self.draw_landmarks_cb.setChecked(defaults['draw_landmarks'])
         self.analyze_audio_cb.setChecked(True)
-        self.save_data_cb.setChecked(False)
+        self.save_data_cb.setChecked(True)
         self.save_db_cb.setChecked(False)
         self.save_plots_cb.setChecked(False)
         self.show_main_ui.setChecked(False)
@@ -1064,7 +1064,7 @@ class StopControlWindow(QWidget):
         self.setWindowTitle('Control')
         # Window always on top and compact
         self.setWindowFlags(Qt.WindowStaysOnTopHint | Qt.Tool)
-        self.setFixedSize(150, 80)
+        self.setFixedSize(160, 110)
 
         layout = QVBoxLayout()
 
@@ -1084,6 +1084,20 @@ class StopControlWindow(QWidget):
         status_layout.addWidget(self.led_indicator)
         status_layout.addWidget(self.status_label)
 
+        # --- Alert Layout ---
+        self.alert_layout = QHBoxLayout()
+        self.alert_layout.setAlignment(Qt.AlignCenter)
+
+        self.alert_led = QLabel()
+        self.alert_led.setFixedSize(12, 12)
+        self.alert_led.setStyleSheet("background-color: #00C853; border-radius: 6px;")
+
+        self.alert_label = QLabel("Sinais normais")
+        self.alert_label.setStyleSheet("color: #555555; font-size: 10px;")
+        self.alert_label.setWordWrap(True)
+
+        self.alert_layout.addWidget(self.alert_led)
+        self.alert_layout.addWidget(self.alert_label)
 
         # --- Note Button ---
         self.note_button = QPushButton('📝 ADICIONAR NOTA')
@@ -1104,11 +1118,32 @@ class StopControlWindow(QWidget):
         self.stop_button = QPushButton('STOP PLATFORM')
         self.stop_button.setStyleSheet("background-color: red; color: white; font-weight: bold;")
         self.stop_button.clicked.connect(self.stop_callback)
+
+       
         
         layout.addLayout(status_layout)
+        layout.addLayout(self.alert_layout)
         layout.addWidget(self.note_button)
         layout.addWidget(self.stop_button)
         self.setLayout(layout)
+
+    def update_biofeedback(self, alert_level, message=None, details=None):
+        """
+        Updates the traffic-light biosignal indicator.
+        alert_level: 0 = normal (green), 1 = mild (yellow), 2 = critical (red)
+        """
+        colors = {0: "#00C853", 1: "#FFD600", 2: "#D50000"}
+        default_messages = {0: "Sinais normais", 1: "Alerta ligeiro", 2: "Desvio crítico"}
+
+        color = colors.get(alert_level, colors[0])
+        text = message or default_messages.get(alert_level, default_messages[0])
+
+        self.alert_led.setStyleSheet(f"background-color: {color}; border-radius: 6px;")
+        self.alert_label.setText(text)
+
+        tooltip = details or ""
+        self.alert_led.setToolTip(tooltip)
+        self.alert_label.setToolTip(tooltip)
 
     def add_note_popup(self):
         # Abre a caixa nativa do Windows/Mac para input de texto

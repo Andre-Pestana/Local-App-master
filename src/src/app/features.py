@@ -15,6 +15,7 @@ from time import time
 from utils import round_feature
 from PyQt5 import QtChart, QtGui, QtWidgets
 from config import logger_main
+import numpy as np
 
 
 class FeaturesDisplayer:
@@ -66,6 +67,9 @@ class FeaturesDisplayer:
     def update_lf_hf_chart(self, features):
         hf = features["hf"]
         lf = features["lf"]
+
+        if not (np.isfinite(hf) and np.isfinite(lf)):
+            return
 
         if hf != 0:
             self.series.clear()

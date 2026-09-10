@@ -63,6 +63,18 @@ class AudioProcessor:
         self.formant3        = (0,0)
         self.formant3_minmax = (float('inf'), float('-inf'))
 
+        self.pauses_count = 0
+        self.speech_rate_count = 0
+        self.articulation_rate_count = 0
+        self.jitter_count   = 0
+        self.shimmer_count  = 0
+        self.pitch_count    = 0
+        self.pitch_sd_count = 0
+        self.hnr_count      = 0
+        self.formant1_count = 0
+        self.formant2_count = 0
+        self.formant3_count = 0
+
         # Feature dictionary
         self.feature_data = {}
         
@@ -82,7 +94,7 @@ class AudioProcessor:
             # Check if the raw value is NaN
             if np.isnan(new_value):
                 # If NaN, return the current statistics
-                return current_values, current_minmax
+                return current_values, current_minmax, False
             
             # Welford's algorithm for mean and M2
             updated_values = acoustics.Welford_algorithm(buffer_count, current_values[0],
@@ -91,7 +103,7 @@ class AudioProcessor:
             # Update min/max
             updated_minmax = (min(current_minmax[0], new_value), 
                               max(current_minmax[1], new_value))
-            return updated_values, updated_minmax
+            return updated_values, updated_minmax, True
     
     def process_buffer(self, audio_source:AudioSource, speech_threshold:float = 0.6, 
                        prints:bool = False):
@@ -145,18 +157,26 @@ class AudioProcessor:
 
         # Update syllable nuclei features
         pauses = (values[1]/values[2])*60 # Pauses per minute
-        self.pauses, self.pauses_minmax = (
+        self.pauses, self.pauses_minmax, updated = (
             self._update_feature_stats(self.pauses, self.pauses_minmax, 
-                                       pauses, self.buffer_count)
+                                       pauses, self.pauses_count+1)
                                        )
-        self.speech_rate, self.speech_rate_minmax = (
+        if updated:
+            self.pauses_count +=1
+
+        self.speech_rate, self.speech_rate_minmax, updated = (
             self._update_feature_stats(self.speech_rate, self.speech_rate_minmax, 
-                                       values[4], self.buffer_count)
+                                       values[4], self.speech_rate_count + 1)
                                        )
-        self.articulation_rate, self.articulation_rate_minmax = (
+        if updated:
+                self.speech_rate_count +=1
+
+        self.articulation_rate, self.articulation_rate_minmax, updated = (
             self._update_feature_stats(self.articulation_rate, self.articulation_rate_minmax, 
-                                       values[5], self.buffer_count)
+                                       values[5], self.articulation_rate_count + 1)
                                        )
+        if updated:
+                self.articulation_rate_count +=1
 
         # Measure audio features
         js_data      = acoustics.measureJitter_Shimmer(sound, pointProcess)
@@ -165,30 +185,55 @@ class AudioProcessor:
         formant_list = acoustics.measureFormants(sound, pointProcess)
 
         # Update the feature stats
-        self.jitter, self.jitter_minmax = self._update_feature_stats(
-            self.jitter, self.jitter_minmax, js_data[0], self.buffer_count
+        self.jitter, self.jitter_minmax, updated = self._update_feature_stats(
+            self.jitter, self.jitter_minmax, js_data[0], self.jitter_count + 1
             )
-        self.shimmer, self.shimmer_minmax = self._update_feature_stats(
-            self.shimmer, self.shimmer_minmax, js_data[1], self.buffer_count
+        if updated:
+                self.jitter_count +=1
+
+        self.shimmer, self.shimmer_minmax, updated = self._update_feature_stats(
+            self.shimmer, self.shimmer_minmax, js_data[1], self.shimmer_count + 1
             )
-        self.pitch, self.pitch_minmax = self._update_feature_stats(
-            self.pitch, self.pitch_minmax, F0_data[0], self.buffer_count
+        if updated:
+                self.shimmer_count +=1
+
+        self.pitch, self.pitch_minmax, updated = self._update_feature_stats(
+            self.pitch, self.pitch_minmax, F0_data[0], self.pitch_count + 1
             )
-        self.pitch_sd, self.pitch_sd_minmax = self._update_feature_stats(
-            self.pitch_sd, self.pitch_sd_minmax, F0_data[1], self.buffer_count
+        if updated:
+                self.pitch_count +=1
+
+        self.pitch_sd, self.pitch_sd_minmax, updated = self._update_feature_stats(
+            self.pitch_sd, self.pitch_sd_minmax, F0_data[1], self.pitch_sd_count +1 
             )
-        self.hnr, self.hnr_minmax = self._update_feature_stats(
-            self.hnr, self.hnr_minmax, hnr_data, self.buffer_count
+        if updated:
+                self.pitch_sd_count +=1
+
+        self.hnr, self.hnr_minmax, updated = self._update_feature_stats(
+            self.hnr, self.hnr_minmax, hnr_data, self.hnr_count +1 
             )
-        self.formant1, self.formant1_minmax = self._update_feature_stats(
-            self.formant1, self.formant1_minmax, formant_list[0], self.buffer_count
+        if updated:
+                self.hnr_count +=1
+
+        self.formant1, self.formant1_minmax, updated = self._update_feature_stats(
+            self.formant1, self.formant1_minmax, formant_list[0], self.formant1_count + 1
             )
-        self.formant2, self.formant2_minmax = self._update_feature_stats(
-            self.formant2, self.formant2_minmax, formant_list[1], self.buffer_count
+        if updated:
+            self.formant1_count +=1
+        
+        self.formant2, self.formant2_minmax, updated = self._update_feature_stats(
+            self.formant2, self.formant2_minmax, formant_list[1], self.formant2_count + 1
             )
-        self.formant3, self.formant3_minmax = self._update_feature_stats(
-            self.formant3, self.formant3_minmax, formant_list[2], self.buffer_count
+
+        if updated:
+                self.formant2_count +=1
+
+        self.formant3, self.formant3_minmax, updated = self._update_feature_stats(
+            self.formant3, self.formant3_minmax, formant_list[2], self.formant3_count + 1
             )
+        if updated:
+                self.formant3_count +=1
+
 
         feature_data = {
         'duration': values[2],

@@ -83,6 +83,7 @@ def run_background_simulation(video_stimulus_path, run_duration_minutes=15):
             main_p = None
 
         last_log_time = 0
+        child_procs = {}
 
         while time.time() < end_time:
             if platform_proc and platform_proc.poll() is not None:
@@ -102,14 +103,32 @@ def run_background_simulation(video_stimulus_path, run_duration_minutes=15):
                         # CORREÇÃO: interval=None não bloqueia o loop principal do Python
                         total_cpu += main_p.cpu_percent(interval=None)
                         total_ram += main_p.memory_info().rss
-                        
-                        for child in main_p.children(recursive=True):
+
+                        current_children = main_p.children(recursive=True)
+                        current_pids = set()
+
+                        for child in current_children:
+                            current_pids.add(child.pid)
                             try:
-                                if child.is_running():
-                                    total_cpu += child.cpu_percent(interval=None)
-                                    total_ram += child.memory_info().rss
+                                if child.pid not in child_procs:
+                                    # New child: cache it and prime its CPU baseline.
+                                    # This first reading is thrown away on purpose - psutil
+                                    # needs a prior call on THIS SAME object to compute a delta.
+                                    child_procs[child.pid] = child
+                                    child_procs[child.pid].cpu_percent(interval=None)
+                                else:
+                                    cached_child = child_procs[child.pid]
+                                    if cached_child.is_running():
+                                        total_cpu += cached_child.cpu_percent(interval=None)
+                                        total_ram += cached_child.memory_info().rss
                             except (psutil.NoSuchProcess, psutil.AccessDenied):
-                                pass
+                                child_procs.pop(child.pid, None)
+
+                        # Prune cached processes that exited since the last tick
+                        for pid in list(child_procs.keys()):
+                            if pid not in current_pids:
+                                child_procs.pop(pid, None)
+
                     except (psutil.NoSuchProcess, psutil.AccessDenied):
                         main_p = None
                 
@@ -163,4 +182,5 @@ def run_background_simulation(video_stimulus_path, run_duration_minutes=15):
 
 if __name__ == "__main__":
     VIDEO_PATH = r"C:/Users/utilizador/Desktop/Cobaias/teste_performance.mp4"
+    # VIDEO_PATH = r"C:/Users/utilizador/Downloads/vid.mp4"
     run_background_simulation(VIDEO_PATH, run_duration_minutes=60)

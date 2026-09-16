@@ -1,6 +1,6 @@
 """
 Filename: audio_source.py
-Author: João Monteiro
+Author: João Monteiro, André Pestana
 
 Copyright (C) 2025 João Monteiro
 
@@ -103,7 +103,8 @@ class MicrophoneAudioSource(AudioSource):
             self.buffer.extend(audio_chunk)
                 
             # Store the entire session frames for testing purposes
-            self.all_session_frames.append(audio_chunk)
+            # [NOTE] If you dont want to store the entire session, you can comment this line out
+            #self.all_session_frames.append(audio_chunk)
 
             # Queue chunk for VAD processing 
             self.vad_queue.put(audio_chunk.copy())

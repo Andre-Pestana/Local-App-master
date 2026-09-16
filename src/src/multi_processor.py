@@ -24,6 +24,7 @@ from app.main_window import MainWindow
 from input_windows import StopControlWindow
 from report_generator import ReportGenerator
 from dataprep_report import DataPrep
+from stability_logger import ConvergenceLogger
 
 # Get base directory
 from config import BASE_DIR, logger_process
@@ -88,6 +89,8 @@ class MultiModalProcessor:
             # self.research_timer.setInterval(round(research_interval*4000/3))  
             # self.research_timer.timeout.connect(self.save_research_data)
 
+        # === Modified for Convergence Check ===
+        self.convergence_logger = ConvergenceLogger()
 
         self.control_window = StopControlWindow(self.close)
         self._load_historical_ranges()
@@ -358,9 +361,11 @@ class MultiModalProcessor:
 
         
         # Create video processor and get window reference
+        # === Modified for Convergence Check ===
         self.video_processor = VideoProcessor(
             main_window=self.window,
             video_source=self.video_source,
+            convergence_logger=self.convergence_logger,
             **kwargs
         )
         
@@ -375,7 +380,9 @@ class MultiModalProcessor:
             audio_source_type,
             **kwargs
         )
-        self.audio_processor = AudioProcessor()
+
+        # === Modified for Convergence Check ===
+        self.audio_processor = AudioProcessor(convergence_logger=self.convergence_logger)
         self.prints = prints
             
         # Setup periodic processing 
@@ -542,6 +549,18 @@ class MultiModalProcessor:
                 logger_process.debug("Report generated successfully.")
             except Exception as e:
                 logger_process.error(f"Error generating report: {e}")
+
+        # === Modified for Convergence Check ===
+        if getattr(self, "convergence_logger", None) is not None:
+            try:
+                subject_id = self.subject_data.get("subject_id", "unknown")
+                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                out_dir = f"{BASE_DIR}/data/metrics/convergence/{subject_id}_{timestamp}"
+                self.convergence_logger.save_csv(out_dir)
+                logger_process.info(f"Convergence logs saved to {out_dir}")
+            except Exception as e:
+                logger_process.error(f"Error saving convergence logs: {e}")
+
                 
         # Close the application
         if self.app:

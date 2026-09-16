@@ -29,7 +29,7 @@ class AudioProcessor:
         buffer_count (int)                 : Number of processed audio buffers.
     """
 
-    def __init__(self):
+    def __init__(self,convergence_logger=None):
         """
         Initialize the audio processor.
         """
@@ -77,8 +77,10 @@ class AudioProcessor:
 
         # Feature dictionary
         self.feature_data = {}
-        
-    def _update_feature_stats(self, current_values:tuple, current_minmax:tuple, new_value:float, buffer_count:int) -> tuple:
+
+        self.convergence_logger = convergence_logger
+        # === Modified for Convergence Check (feature_name: str = None)===
+    def _update_feature_stats(self, current_values:tuple, current_minmax:tuple, new_value:float, buffer_count:int,feature_name: str = None) -> tuple:
             """
             Helper to update a feature's statistics (mean, M2) and min/max values.
             If raw_value is NaN, current statistics are returned unchanged.
@@ -103,6 +105,9 @@ class AudioProcessor:
             # Update min/max
             updated_minmax = (min(current_minmax[0], new_value), 
                               max(current_minmax[1], new_value))
+
+            if self.convergence_logger is not None and feature_name is not None:
+                self.convergence_logger.log(feature_name, buffer_count, updated_values[0], updated_values[1], raw_value=new_value)
             return updated_values, updated_minmax, True
     
     def process_buffer(self, audio_source:AudioSource, speech_threshold:float = 0.6, 
@@ -157,23 +162,26 @@ class AudioProcessor:
 
         # Update syllable nuclei features
         pauses = (values[1]/values[2])*60 # Pauses per minute
+        # === Modified for Convergence Check ===
         self.pauses, self.pauses_minmax, updated = (
             self._update_feature_stats(self.pauses, self.pauses_minmax, 
-                                       pauses, self.pauses_count+1)
+                                       pauses, self.pauses_count+1, feature_name="pauses")
                                        )
         if updated:
             self.pauses_count +=1
 
+        # === Modified for Convergence Check ===
         self.speech_rate, self.speech_rate_minmax, updated = (
             self._update_feature_stats(self.speech_rate, self.speech_rate_minmax, 
-                                       values[4], self.speech_rate_count + 1)
+                                       values[4], self.speech_rate_count + 1, feature_name="speech_rate")
                                        )
         if updated:
                 self.speech_rate_count +=1
 
+        # === Modified for Convergence Check ===
         self.articulation_rate, self.articulation_rate_minmax, updated = (
             self._update_feature_stats(self.articulation_rate, self.articulation_rate_minmax, 
-                                       values[5], self.articulation_rate_count + 1)
+                                       values[5], self.articulation_rate_count + 1, feature_name="articulation_rate")
                                        )
         if updated:
                 self.articulation_rate_count +=1
@@ -184,52 +192,53 @@ class AudioProcessor:
         hnr_data     = acoustics.measureHNR(sound)
         formant_list = acoustics.measureFormants(sound, pointProcess)
 
+        # === Modified for Convergence Check ===
         # Update the feature stats
         self.jitter, self.jitter_minmax, updated = self._update_feature_stats(
-            self.jitter, self.jitter_minmax, js_data[0], self.jitter_count + 1
+            self.jitter, self.jitter_minmax, js_data[0], self.jitter_count + 1, feature_name="jitter"
             )
         if updated:
                 self.jitter_count +=1
-
+        # === Modified for Convergence Check ===
         self.shimmer, self.shimmer_minmax, updated = self._update_feature_stats(
-            self.shimmer, self.shimmer_minmax, js_data[1], self.shimmer_count + 1
+            self.shimmer, self.shimmer_minmax, js_data[1], self.shimmer_count + 1, feature_name="shimmer"
             )
         if updated:
                 self.shimmer_count +=1
-
+        # === Modified for Convergence Check ===
         self.pitch, self.pitch_minmax, updated = self._update_feature_stats(
-            self.pitch, self.pitch_minmax, F0_data[0], self.pitch_count + 1
+            self.pitch, self.pitch_minmax, F0_data[0], self.pitch_count + 1, feature_name="pitch"
             )
         if updated:
                 self.pitch_count +=1
-
+        # === Modified for Convergence Check ===
         self.pitch_sd, self.pitch_sd_minmax, updated = self._update_feature_stats(
-            self.pitch_sd, self.pitch_sd_minmax, F0_data[1], self.pitch_sd_count +1 
+            self.pitch_sd, self.pitch_sd_minmax, F0_data[1], self.pitch_sd_count +1, feature_name="pitch_sd" 
             )
         if updated:
                 self.pitch_sd_count +=1
-
+        # === Modified for Convergence Check ===
         self.hnr, self.hnr_minmax, updated = self._update_feature_stats(
-            self.hnr, self.hnr_minmax, hnr_data, self.hnr_count +1 
+            self.hnr, self.hnr_minmax, hnr_data, self.hnr_count +1, feature_name="hnr"
             )
         if updated:
                 self.hnr_count +=1
-
+        # === Modified for Convergence Check ===
         self.formant1, self.formant1_minmax, updated = self._update_feature_stats(
-            self.formant1, self.formant1_minmax, formant_list[0], self.formant1_count + 1
+            self.formant1, self.formant1_minmax, formant_list[0], self.formant1_count + 1, feature_name="formant1"
             )
         if updated:
             self.formant1_count +=1
-        
+        # === Modified for Convergence Check ===
         self.formant2, self.formant2_minmax, updated = self._update_feature_stats(
-            self.formant2, self.formant2_minmax, formant_list[1], self.formant2_count + 1
+            self.formant2, self.formant2_minmax, formant_list[1], self.formant2_count + 1, feature_name="formant2"
             )
 
         if updated:
                 self.formant2_count +=1
-
+        # === Modified for Convergence Check ===
         self.formant3, self.formant3_minmax, updated = self._update_feature_stats(
-            self.formant3, self.formant3_minmax, formant_list[2], self.formant3_count + 1
+            self.formant3, self.formant3_minmax, formant_list[2], self.formant3_count + 1, feature_name="formant3"
             )
         if updated:
                 self.formant3_count +=1

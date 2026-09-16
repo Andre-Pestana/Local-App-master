@@ -11,6 +11,8 @@ prohibited without written permission from the author.
 Unauthorized use, distribution, or modification of this software is a violation of applicable laws.
 """
 
+from collections import deque
+
 import cv2
 import numpy as np
 from PyQt5 import QtWidgets
@@ -30,7 +32,7 @@ import csv
 
 class VideoProcessor:
     """Main class responsible for processing the video."""
-
+    # === Modified for Convergence Check ===
     def __init__(
         self,
         main_window,
@@ -47,7 +49,8 @@ class VideoProcessor:
         file               = None,
         resize_factor      = 0.25,
         use_gpu            = False,
-        landmark_smoothing = False
+        landmark_smoothing = False,
+        convergence_logger   = None
     ):
         """ Initializes the video processor by setting up the necessary components."""
         self.file = file
@@ -88,16 +91,31 @@ class VideoProcessor:
         # Video processing
         self.face_detector      = fd.FaceDetector(resize_factor=float(resize_factor), use_gpu=use_gpu)
         self.landmark_predictor = lp.LandmarkPredictor(landmark_smoothing=landmark_smoothing)
+
+        # === Modified for Convergence Check ===
+
         if analyze_blink:
             self.blink_detector = blk.BlinkDetector(
                 video             = self.video_source, 
                 print_results     = print_results, 
-                blink_window_flag = self.show_blinks_window
+                blink_window_flag = self.show_blinks_window,
+                convergence_logger = convergence_logger
                 )
+            # === Modified for Convergence Check ===
         if analyze_movement:
-            self.movement = mv.Movement(self.video_source.max_frames, store_mov_signals)
+            self.movement = mv.Movement(self.video_source.max_frames, store_mov_signals, convergence_logger=convergence_logger)
+
+            # === Modified for Convergence Check ===
         if analyze_hrv:
-            self.hrv = hr.HRV(self.video_source.max_frames, self.video_source.fps_resampled)
+            self.hrv = hr.HRV(self.video_source.max_frames, self.video_source.fps_resampled, convergence_logger=convergence_logger)
+
+        # === Modified for Convergence Check ===
+        self.convergence_logger = convergence_logger
+
+        # === Modified for Convergence Check ===
+        self._prev_frame_small = None
+        self._frame_diff_history = deque(maxlen=30)   # needs `from collections import deque` at top of file
+
 
         # Initialize windows before processing
         self.window_manager = VideoWindowManager() if show_video else None
@@ -254,6 +272,20 @@ class VideoProcessor:
                 self.snapshot_prev = snapshot_curr
             #logger_process.info(f"FPS: {round(self.video_source.fps,2)}")
             frame_gray = self.face_detector.make_gray(frame)
+
+            # === Modified for Convergence Check ===
+            small = cv2.resize(frame_gray, (32, 32))
+            if self._prev_frame_small is not None:
+                diff = float(np.mean(np.abs(small.astype(np.float32) - self._prev_frame_small.astype(np.float32))))
+                self._frame_diff_history.append(diff)
+                if len(self._frame_diff_history) >= 10:
+                    baseline = np.median(self._frame_diff_history)
+                    if diff > max(15.0, baseline * 5):
+                        logger_process.debug(f"[LOOP-RESTART?] t={current_video_time:.1f}s diff={diff:.1f} (baseline={baseline:.1f})")
+                        if self.convergence_logger is not None:
+                            self.convergence_logger.log("video_loop_restart", self.video_source.frame_counter, 1, 0, raw_value=1)
+            self._prev_frame_small = small
+
             # Guardar a última face detetada e o contador
             if self.video_source.frame_counter % 5 == 0 or self.last_face is None:
                 faces = self.face_detector.detect_face(frame)
@@ -274,6 +306,7 @@ class VideoProcessor:
                     self.face_detector.draw_face(frame, face)
                     self.landmark_predictor.draw_landmarks(frame, self.landmarks)
 
+            landmarks_fresh_this_frame = self.face_detector.exists_face(faces)
             if self.landmarks is not None:
                 if self.analyze_blink:
                     self.blink_detector.do_blink_analysis(
@@ -290,7 +323,11 @@ class VideoProcessor:
                         self.video_source.frame_counter,
                         self.ft_displayer,
                     )
-                if self.analyze_hrv:
+                if self.analyze_hrv and landmarks_fresh_this_frame:
+                    # === Modified for Convergence Check ===
+                    if self.convergence_logger is not None:
+                        self.convergence_logger.log("actual_fps", self.video_source.frame_counter,
+                                                    self.video_source.fps, 0, raw_value=self.video_source.fps)
                     self.hrv.do_hrv_analysis(
                         frame,
                         self.landmarks,

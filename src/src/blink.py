@@ -1088,6 +1088,7 @@ class BlinkFeatures():
             curve_order: int = 5,
             default_value: str = "No data",
             snr_minimum_value: float = 25,
+            convergence_logger = None,
             ) -> None:
             
         """
@@ -1121,6 +1122,9 @@ class BlinkFeatures():
         self.curve_order = curve_order
         self.default_value = default_value
         self.snr_minimum_value = snr_minimum_value
+
+        # === Logger for convergence issues in curve fitting ===
+        self.convergence_logger = convergence_logger
 
         # === Define feature dictionary with metadata for each feature ===
         manager = mp.Manager()
@@ -1365,7 +1369,7 @@ class BlinkFeatures():
     def _update_feature_stats(
             self, 
             feature_name: str, 
-            feature_value: float
+            feature_value: float,
             ) -> None:
         """
         Update the statistics for a given feature based on the configured stats.
@@ -1427,19 +1431,21 @@ class BlinkFeatures():
         current_mean = self.features_dict[feature_name].get("mean", None)
 
         if current_mean is None:
-            # Initialize mean using the first observation
-            self.features_dict[feature_name]["mean"] = predict_mean(
-                previous_mean_value = feature_value,
-                new_value           = feature_value,
-                sliding_window      = self.sliding_window
-                )
+            new_mean = predict_mean(previous_mean_value=feature_value, new_value=feature_value,
+                                 sliding_window=self.sliding_window)
         else:
-            # Update running mean with the new value
-            self.features_dict[feature_name]["mean"] = predict_mean(
-                previous_mean_value = current_mean,
-                new_value           = feature_value,
-                sliding_window      = self.sliding_window
-                )
+            new_mean = predict_mean(previous_mean_value=current_mean, new_value=feature_value,
+                                 sliding_window=self.sliding_window)
+
+        self.features_dict[feature_name]["mean"] = new_mean
+
+        # === Modified for Convergence Check ===
+        if self.convergence_logger is not None:
+            current_sd = self.features_dict[feature_name].get("sd", 0.0)
+            count = self.features_dict[feature_name].get("_conv_count", 0) + 1
+            self.features_dict[feature_name]["_conv_count"] = count
+            self.convergence_logger.log(feature_name, count, float(new_mean), float(current_sd) ** 2 * count,
+                                        raw_value=feature_value)
 
 
     def _update_feature_sd(
@@ -1826,12 +1832,14 @@ class BlinkDetector():
             Queue for passing data to the visualization window, if enabled.
     """
 
+    # === Modified for Convergence Check ===
     def __init__(
             self,
             video: Any,
             print_results: bool,
             blink_window_flag: bool = True,
-            model: str = "probability_model"
+            model: str = "probability_model",
+            convergence_logger= None,
             ) -> None:
         """
         Initialize BlinkDetector
@@ -1850,6 +1858,9 @@ class BlinkDetector():
         """
         # == Set Buffer Size ==
         self.buffer_size = video.max_frames
+
+        # === Modified for Convergence Check ===
+        self.convergence_logger = convergence_logger
 
         # == Initialize Blink Model ==
         self.model = self._init_model(
@@ -1880,12 +1891,14 @@ class BlinkDetector():
 
         self.plot_queue = mp.Queue()
 
+        # === Modified for Convergence Check ===
         self.features = BlinkFeatures(
             blink_curves_queue = self.blink_curves_queue,
             stop_event         = self.stop_event,
             fps                = video.fps,
             plot_queue         = self.plot_queue,
-            sliding_window     = sliding_window
+            sliding_window     = sliding_window,
+            convergence_logger = convergence_logger
             )
 
         self.blink_window = BlinksWindow(

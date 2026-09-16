@@ -17,9 +17,11 @@ from collections import deque
 from scipy import signal as sig
 import math, bisect
 from spectrum import arma2psd, arcovar
-from hrvanalysis import get_time_domain_features, get_frequency_domain_features
+from hrvanalysis import get_time_domain_features, get_frequency_domain_features,remove_outliers, remove_ectopic_beats, interpolate_nan_values
 import warnings
 from astropy.utils.exceptions import AstropyDeprecationWarning
+import os # [DIAG] — needed for waveform snapshot path
+from config import BASE_DIR, logger_process   # [DIAG] — BASE_DIR only needed for snapshot output path
 
 from acoustics import Welford_algorithm
 from config import logger_process
@@ -57,8 +59,8 @@ class HRVFeatures:
     """
     Class responsible for storing the Heart Rate Variability (HRV) features.
     """
-
-    def __init__(self, hrv):
+# === Logger for convergence check in features ===
+    def __init__(self, hrv,convergence_logger=None):
         """ Initialize the HRVFeatures object. 
         
         Parameters:
@@ -66,6 +68,9 @@ class HRVFeatures:
         """
 
         self.hrv = hrv
+
+        # === Logger for convergence check in features ===
+        self.convergence_logger = convergence_logger
 
         self.pr_long_term        = (0,0)
         self._pr_long_minmax     = (float('inf'), float('-inf'))
@@ -103,7 +108,8 @@ class HRVFeatures:
 
         self.hrv.compute_15s_features()
 
-    def _update_feature_stats(self, current_values:tuple, current_minmax:tuple, new_value:float, buffer_count:int) -> tuple:
+# === Logger for convergence check in features (feature_name: str = None) ===
+    def _update_feature_stats(self, current_values:tuple, current_minmax:tuple, new_value:float, buffer_count:int,feature_name: str = None) -> tuple:
         """
         Helper to update a feature's statistics (mean, M2) and min/max values.
         If raw_value is NaN, current statistics are returned unchanged.
@@ -135,6 +141,11 @@ class HRVFeatures:
         # Update min/max
         updated_minmax = (min(current_minmax[0], new_value), 
                           max(current_minmax[1], new_value))
+
+        # === Converge check ====
+        if self.convergence_logger is not None and feature_name is not None:
+            self.convergence_logger.log(feature_name, buffer_count, updated_values[0], updated_values[1], raw_value=new_value)
+        
         return updated_values, updated_minmax
 
     def update_pr_long_term(self, pp_intervals:deque, peak_num:int) -> list:
@@ -168,8 +179,9 @@ class HRVFeatures:
         self._long_term_count += 1
 
         # Update the long-term and minmax values
+        # === Modified for Convergence Check ===
         self.pr_long_term, self._pr_long_minmax = self._update_feature_stats(
-            self.pr_long_term, self._pr_long_minmax, long_term_pr_value, self._long_term_count
+            self.pr_long_term, self._pr_long_minmax, long_term_pr_value, self._long_term_count, feature_name="pr_long_term"
         )
 
         # Store the updated state
@@ -211,23 +223,22 @@ class HRVFeatures:
 
             pr_value = _calculate_pr_value(pp_value)
 
-            count = self._intervals_count + idx + 1
-
             current_mean = self.pr_instant[0]
             if current_mean == 0:
+                count = self._intervals_count + idx + 1
+                # === Modified for Convergence Check ===
                 self.pr_instant, self._pr_minmax = self._update_feature_stats(
-                    self.pr_instant, self._pr_minmax, pr_value, count
+                    self.pr_instant, self._pr_minmax, pr_value, count, feature_name="pr_instant"
                 )
-            elif abs(pr_value - self.pr_instant[0]) / self.pr_instant[0] > 0.2:
-                self.pr_instant, self._pr_minmax = self._update_feature_stats(
-                    self.pr_instant, self._pr_minmax, self.pr_instant, count
-                )
+            elif abs(pr_value - current_mean) / current_mean > 0.2:
+                logger_process.debug(f"Rejected outlier instant PR: {pr_value} vs mean {current_mean}")
+                continue  # do not count as a sample
             else:
-            # Update the running average and variance using Welford's algorithm
+                count = self._intervals_count + idx + 1
+                # === Modified for Convergence Check ===
                 self.pr_instant, self._pr_minmax = self._update_feature_stats(
-                    self.pr_instant, self._pr_minmax, pr_value, count
+                    self.pr_instant, self._pr_minmax, pr_value, count, feature_name="pr_instant"
                 )
-
         # Update instant PR value 
         self._intervals_count = num_total_intervals # Update count of processed intervals
 
@@ -269,9 +280,20 @@ class HRVFeatures:
             # Update the last RR intervals window
             self._last_rr_intervals_window = rr_intervals_window
 
+            #Additions to attempt to stabilize the results:
+            cleaned = remove_outliers(rr_intervals=rr_intervals_window, low_rri=300, high_rri=2000, verbose=False)
+            cleaned = interpolate_nan_values(rr_intervals=cleaned)
+            cleaned = remove_ectopic_beats(rr_intervals=cleaned, method="malik", verbose=False)
+            cleaned = interpolate_nan_values(rr_intervals=cleaned)
+
+            if cleaned is None or len(cleaned) < 3 or all(v is None for v in cleaned):
+                logger_process.debug("RR window unusable after artifact correction; skipping this update.")
+                return
+
+
             # Compute and update time-domain features
-            td_feat = get_time_domain_features(rr_intervals_window)
-            fd_feat = get_frequency_domain_features(rr_intervals_window, method="lomb")
+            td_feat = get_time_domain_features(cleaned)
+            fd_feat = get_frequency_domain_features(cleaned, method="lomb")
 
             self.features_values["hr"]    = td_feat["mean_hr"]
             self.features_values["sdnn"]  = td_feat["sdnn"]
@@ -284,20 +306,25 @@ class HRVFeatures:
             # Update the minmax and mean values
             self._time_counter += 1
 
+            # === Modified for Convergence Check ===
             self.hr, self._hr_minmax = self._update_feature_stats(
-                self.hr, self._hr_minmax, td_feat["mean_hr"], self._time_counter
+                self.hr, self._hr_minmax, td_feat["mean_hr"], self._time_counter, feature_name="hr"
             )
+            # === Modified for Convergence Check ===
             self.sdnn, self._sdnn_minmax = self._update_feature_stats(
-                self.sdnn, self._sdnn_minmax, td_feat["sdnn"], self._time_counter
+                self.sdnn, self._sdnn_minmax, td_feat["sdnn"], self._time_counter, feature_name="sdnn"
             )
+            # === Modified for Convergence Check ===
             self.rmssd, self._rmssd_minmax = self._update_feature_stats(
-                self.rmssd, self._rmssd_minmax, td_feat["rmssd"], self._time_counter
+                self.rmssd, self._rmssd_minmax, td_feat["rmssd"], self._time_counter, feature_name="rmssd"
             )
+            # === Modified for Convergence Check ===
             self.lf, self._lf_minmax = self._update_feature_stats(
-                self.lf, self._lf_minmax, fd_feat["lfnu"], self._time_counter
+                self.lf, self._lf_minmax, fd_feat["lfnu"], self._time_counter, feature_name="lf"
             )
+            # === Modified for Convergence Check ===
             self.hf, self._hf_minmax = self._update_feature_stats(
-                self.hf, self._hf_minmax, fd_feat["hfnu"], self._time_counter
+                self.hf, self._hf_minmax, fd_feat["hfnu"], self._time_counter, feature_name="hf"
             )
 
 
@@ -324,7 +351,7 @@ class HRV:
     RIGHT_OCULAR_CUT_CONTOUR = list(range(17, 22)) + [39, 40, 41, 36]
     LEFT_OCULAR_CUT_CONTOUR  = list(range(22, 27)) + [45, 46, 47, 42]
 
-    def __init__(self, buffer_size:int, cap_fps:int):
+    def __init__(self, buffer_size:int, cap_fps:int, convergence_logger=None):
         """
         Initialize the HRV object.
         
@@ -400,7 +427,8 @@ class HRV:
         self.time_possible_valley  = 0
 
         # Referee intervals
-        self.curr_pp_avg               = 0
+        self.curr_pp_avg               = self.curr_pp_avg = 60 / 75  # [Diagnosis] Changed from 0 originally
+        self._ar_reject_streak         = 0  # [DIAG] consecutive rejected/deferred AR windows
         self.referee_initial_width     = 0.3  # seconds
         self.referee_half_width_frames = int((self.referee_initial_width * self.cap_fps) / 2)
         self.max_pred_loca             = float("inf")
@@ -409,6 +437,7 @@ class HRV:
         self.referee_pp                = deque(maxlen=self.buffer_size)  # PP intervals 
         self.referee_num_peaks         = 0
 
+
         # Initialize signals
         self.signals = HRVSignals(self.buffer_size)
 
@@ -416,7 +445,10 @@ class HRV:
         self.time_window_length = 15
 
         # Initialize features
-        self.features = HRVFeatures(self)
+        # === Modified for Convergence Check ===
+        self.convergence_logger = convergence_logger
+        self.features = HRVFeatures(self, convergence_logger=convergence_logger)
+        self.internal_frame_counter = 0
 
 
     def _get_circular_selection(self, t1:int, t2:int, buffer_size:int) -> np.ndarray:
@@ -651,6 +683,9 @@ class HRV:
         """
         ti    = tsi - ts0
         tj    = tsj - ts0
+        # B — guard the resampling division
+        if tj == ti:
+            return np.array([], dtype=int), np.array([], dtype=np.float32)  # skip this degenerate pair
         slope = (xj - xi) / (tj - ti)
 
         starting_frame = math.ceil(ti * resampling_rate)
@@ -733,6 +768,9 @@ class HRV:
                 P   = np.matmul(std, S)
 
                 # Step 5: Overlap-Adding
+                # [!] Corrected the pointer range to include the last index of the window
+                new_idx = pointer_range[-1]          # the index newly entering the window this step
+                self.signals.H[new_idx] = 0          # clear any leftover value from a previous buffer wrap
                 self.signals.H[pointer_range] = self.signals.H[pointer_range] + (P - np.mean(P)) / np.std(P)
 
             self.last_frame_POS = stop
@@ -743,6 +781,22 @@ class HRV:
                 self.signals.iir_filtered_signal[filter_range], self.z = sig.sosfilt(
                     self.sos, -self.signals.H[filter_range], zi=self.z
                 )
+
+    # === Diagnostic: Save waveform snapshot for offline inspection ===
+    def _save_waveform_snapshot(self, ar_range, elapsed_s, tag="harmonic"):  # [DIAG] entire method
+        """Dump raw window signals to disk for offline inspection. Delete when done."""
+        out_dir = os.path.join(BASE_DIR, "data", "metrics", "waveform_snapshots")
+        os.makedirs(out_dir, exist_ok=True)
+        fname = os.path.join(out_dir, f"{tag}_t{elapsed_s:.1f}s.npz")
+        np.savez(
+            fname,
+            elapsed_s=elapsed_s,
+            rgb=self.signals.resampled_color_signal[ar_range],
+            bvp_raw=self.signals.H[ar_range],
+            bvp_filtered=self.signals.iir_filtered_signal[ar_range],
+            cap_fps=self.cap_fps,
+        )
+        logger_process.debug(f"Saved waveform snapshot to {fname}")
 
     def _compute_ar_model(self):
         """
@@ -765,11 +819,103 @@ class HRV:
             max_freq     = freq_vector[max_freq_idx]
             max_freq_hz  = round(max_freq, 2)
 
-            # Updates the pulse period average
-            self.curr_pp_avg = 1 / max_freq_hz
+            noise_floor = np.median(psd)
+            snr_db = 10 * np.log10(psd[max_freq_idx] / noise_floor) if noise_floor > 0 else 0
 
-            # Update the AR frame by adding the AR window length (6 seconds)
+            sub_freq = max_freq / 2                                                          # [FIX]
+            sub_idx  = int(np.argmin(np.abs(freq_vector - sub_freq)))                        # [FIX]
+            sub_power_db = 10 * np.log10(psd[sub_idx] / noise_floor) if noise_floor > 0 else 0  # [FIX]
+            margin_db = snr_db - sub_power_db                                                # [FIX]
+
+            if self.convergence_logger is not None:
+                self.convergence_logger.log("bvp_snr_db", self.ar_frame, snr_db, 0, raw_value=snr_db)
+                self.convergence_logger.log("ar_detected_freq_hz", self.ar_frame, max_freq_hz, 0, raw_value=max_freq_hz)
+                self.convergence_logger.log("ar_subharmonic_power_db", self.ar_frame, sub_power_db, 0, raw_value=sub_power_db)  # [DIAG]
+                self.convergence_logger.log("ar_margin_db", self.ar_frame, margin_db, 0, raw_value=margin_db)                  # [DIAG]
+
+            plausible = 0.67 <= max_freq <= 3.0  # ~40-180 bpm
+
+            if snr_db >= 6 and plausible:
+                new_pp_avg = 1 / round(max_freq, 2)                                          # [FIX]
+
+                if self.curr_pp_avg > 0:                                                     # [FIX] harmonic resolution block
+                    ratio = new_pp_avg / self.curr_pp_avg
+                    is_harmonic_jump = (0.4 <= ratio <= 0.67) or (1.5 <= ratio <= 2.5)
+                    if is_harmonic_jump and margin_db > 9.0:
+                        elapsed_s = self.ar_frame / self.cap_fps
+                        self._save_waveform_snapshot(ar_range, elapsed_s, tag="harmonic")     # [DIAG] — delete this one line to stop snapshotting, keep the rest
+                        candidate_freq = max_freq * 2 if ratio >= 1.5 else max_freq / 2
+                        if 0.67 <= candidate_freq <= 3.0:
+                            logger_process.debug(
+                                f"[HARMONIC-RESOLVED] freq {max_freq_hz}Hz -> {round(candidate_freq,2)}Hz "
+                                f"(ratio={ratio:.2f}, margin={margin_db:.1f}dB)"
+                            )
+                            if self.convergence_logger is not None:
+                                self.convergence_logger.log("ar_harmonic_resolved", self.ar_frame, 1, 0, raw_value=1)  # [DIAG]
+                            max_freq = candidate_freq
+                            new_pp_avg = 1 / round(max_freq, 2)
+                        else:
+                            logger_process.debug(  # [DIAG] confirms the old bug was swallowing these
+                                f"[HARMONIC-CANDIDATE-REJECTED] ratio={ratio:.2f} candidate={round(candidate_freq,2)}Hz out of range"
+                            )
+
+                self.curr_pp_avg = new_pp_avg                                                # [FIX]
+                self._ar_reject_streak = 0                                                   # [DIAG]
+            else:
+                self._ar_reject_streak += 1                                                  # [DIAG]
+                logger_process.debug(
+                    f"AR peak rejected (SNR={snr_db:.1f}dB, freq={max_freq:.2f}Hz, "
+                    f"streak={self._ar_reject_streak}) - keeping previous estimate"
+                )
+                if self.convergence_logger is not None:
+                    self.convergence_logger.log("ar_reject_streak", self.ar_frame, self._ar_reject_streak, 0,  # [DIAG]
+                                                raw_value=self._ar_reject_streak)
+
             self.ar_frame = ar_stop
+
+            # # === Diagnostic: Previous Implementation (Replaced to check issues with harmonic lock-on) ===
+            # noise_floor = np.median(psd)
+            # snr_db = 10 * np.log10(psd[max_freq_idx] / noise_floor) if noise_floor > 0 else 0
+
+            # # === Diagnostic: check power at the subharmonic (half the detected freq) ===
+            # sub_freq = max_freq / 2
+            # sub_idx  = int(np.argmin(np.abs(freq_vector - sub_freq)))
+            # sub_power_db = 10 * np.log10(psd[sub_idx] / noise_floor) if noise_floor > 0 else 0
+
+            # if 0.67 <= sub_freq <= 3.0 and sub_power_db >= snr_db - 3:  # within 3dB
+            #     max_freq = sub_freq
+            #     max_freq_hz = round(sub_freq, 2)
+
+            # # === Modified for Convergence Check ===
+            # if self.convergence_logger is not None:
+            #     self.convergence_logger.log("bvp_snr_db", self.ar_frame, snr_db, 0, raw_value=snr_db)
+            #     self.convergence_logger.log("ar_detected_freq_hz", self.ar_frame, max_freq_hz, 0, raw_value=max_freq_hz)
+            #     self.convergence_logger.log("ar_subharmonic_power_db", self.ar_frame, sub_power_db, 0, raw_value=sub_power_db)
+            # plausible = 0.67 <= max_freq <= 3.0  # ~40-180 bpm
+
+            # if snr_db >= 6 and plausible:
+            #     new_pp_avg = 1 / round(max_freq, 2)
+
+            #     # === Diagnostic: flag ratio jumps consistent with harmonic lock-on ===
+            #     if self.curr_pp_avg > 0:
+            #         ratio = new_pp_avg / self.curr_pp_avg
+            #         if ratio < 0.67 or ratio > 1.5:
+            #             elapsed_s = self.ar_frame / self.cap_fps
+            #             logger_process.debug(
+            #                 f"[PP-JUMP] t={elapsed_s:.1f}s freq={max_freq_hz}Hz "
+            #                 f"sub_power={sub_power_db:.1f}dB vs main={snr_db:.1f}dB "
+            #                 f"pp_avg {self.curr_pp_avg:.3f}->{new_pp_avg:.3f}s (ratio={ratio:.2f})"
+            #             )
+            #             if self.convergence_logger is not None:
+            #                 self.convergence_logger.log("ar_pp_jump_ratio", self.ar_frame, ratio, 0, raw_value=ratio)
+            #                 self.convergence_logger.log("curr_pp_avg", self.ar_frame, self.curr_pp_avg, 0, raw_value=self.curr_pp_avg)
+
+            #     self.curr_pp_avg = new_pp_avg
+
+            # else:
+            #     logger_process.debug(f"AR peak rejected (SNR={snr_db:.1f}dB, freq={max_freq:.2f}Hz) - keeping previous estimate")
+
+            # self.ar_frame = ar_stop
 
     def _update_possible_peak(self, i, i_pointer):
         # Potential peak has been found
@@ -794,6 +940,12 @@ class HRV:
             for i in range(self.mmpd_frame, self.last_frame_POS):
                 i_pointer = i % self.buffer_size
                 i_pointer_prev = (i - 1) % self.buffer_size
+
+                # Clear any leftover peak marker from a previous buffer wrap
+                # before this slot is evaluated/written again this lap.
+                # [!] Correction to clear the peak marker for the current frame, not the previous one.
+                self.signals.peaks_signal[i_pointer] = 0
+                self.signals.peaks_times[i_pointer]  = 0
 
                 previous_val = self.signals.iir_filtered_signal[i_pointer_prev]
                 current_val  = self.signals.iir_filtered_signal[i_pointer]
@@ -826,9 +978,13 @@ class HRV:
                                 time_peak  = self.time_possible_peak
 
                             # Update peak detection variables
-                            time_peak_frame = int((time_peak * self.cap_fps) % self.buffer_size) 
+                            time_peak_frame = int((time_peak * self.cap_fps) % self.buffer_size)
                             self.signals.peaks_signal[time_peak_frame] = value_peak
                             self.signals.peaks_times[time_peak_frame]  = time_peak
+
+                            # === Diagnostic: log the detected peak ===
+                            if self.convergence_logger is not None:
+                                self.convergence_logger.log("mmpd_real_peak_detected", self.mmpd_frame, time_peak, 0, raw_value=time_peak)
                             
                             # A valley has been found
                             if self.mmpd_possible_valley:
@@ -854,7 +1010,10 @@ class HRV:
             
             if self.referee_num_peaks == 0:
                 # Initialize the referee variables including first peak detection and prediction of next peak.
-                first_peaks_idx = np.nonzero(self.signals.peaks_signal[: self.last_frame_POS])[0][0] 
+                nonzero_idx = np.nonzero(self.signals.peaks_signal[: self.last_frame_POS])[0]
+                if nonzero_idx.size == 0:
+                    return
+                first_peaks_idx = nonzero_idx[0]
                 peak_time       = first_peaks_idx / self.cap_fps
                 self.referee_pp_peaks.append(peak_time)
                 self.referee_num_peaks += 1
@@ -868,6 +1027,21 @@ class HRV:
             while self.max_pred_loca < self.mmpd_frame + 4:
                 # Find peaks in the prediction window
                 peaks_idx = self._find_peaks_in_window(self.min_pred_loca, self.max_pred_loca)
+
+                # === Diagnostic: log the number of peaks found in the prediction window ===
+                if peaks_idx.size == 0:
+                    self._consecutive_fabrications = getattr(self, '_consecutive_fabrications', 0) + 1
+                else:
+                    self._consecutive_fabrications = 0
+
+                if self.convergence_logger is not None:
+                    self.convergence_logger.log("referee_consecutive_fabrications", self.mmpd_frame,
+                                                self._consecutive_fabrications, 0, raw_value=self._consecutive_fabrications)
+
+                if peaks_idx.size > 1:
+                    logger_process.debug(f"Referee ambiguous match at frame~{self.mmpd_frame}: "
+                                        f"{peaks_idx.size} candidates in window "
+                                        f"[{self.min_pred_loca},{self.max_pred_loca}]")
                 
                 referee_new_peak_index = self._determine_peak_index(peaks_idx)
 
@@ -905,6 +1079,56 @@ class HRV:
         
         return peaks_idx
 
+    def _find_nearest_real_peak(self, anchor_linear_index: int, min_valid_linear_index: float = None):
+        """
+        Search the ENTIRE peaks_signal buffer (not just the current narrow
+        prediction window) for the real detected peak whose unwrapped global
+        frame index is closest to anchor_linear_index.
+
+        Used to resynchronize the referee to reality after it has been
+        fabricating for too many consecutive checks, instead of continuing
+        to extrapolate a prediction chain from earlier guesses.
+
+        Parameters:
+            anchor_linear_index (int)        : The (global, unwrapped) frame index
+                                                to search around - typically the
+                                                center of the current, missed window.
+            min_valid_linear_index (float)   : If given, only consider candidates
+                                                whose reconstructed global index is
+                                                strictly greater than this value, so
+                                                the resulting PP interval stays
+                                                positive (e.g. pass the last accepted
+                                                referee peak's frame index here).
+
+        Returns:
+            int or None: The global frame index of the nearest valid real peak,
+                         or None if no suitable real peak exists in the buffer.
+        """
+        nonzero_circ = np.nonzero(self.signals.peaks_signal)[0]
+        if nonzero_circ.size == 0:
+            return None
+
+        circ_anchor = anchor_linear_index % self.buffer_size
+
+        # True circular distance - handles wrap-around correctly (e.g. positions
+        # 899 and 2 in a 900-length buffer are 3 apart, not 897 apart).
+        raw_dist  = np.abs(nonzero_circ - circ_anchor)
+        circ_dist = np.minimum(raw_dist, self.buffer_size - raw_dist)
+
+        # Reconstruct each candidate's unwrapped global index closest to the anchor.
+        laps = np.round((anchor_linear_index - nonzero_circ) / self.buffer_size)
+        global_candidates = nonzero_circ + laps * self.buffer_size
+
+        if min_valid_linear_index is not None:
+            valid = global_candidates > min_valid_linear_index
+            if not np.any(valid):
+                return None
+            circ_dist         = circ_dist[valid]
+            global_candidates = global_candidates[valid]
+
+        best = np.argmin(circ_dist)
+        return int(global_candidates[best])
+
     def _determine_peak_index(self, peaks_idx: np.ndarray) -> int:
         """
         Determines the peak index based on the peaks found within the window.
@@ -916,8 +1140,47 @@ class HRV:
             int: Linear index of chosen peak
         """
         if peaks_idx.size == 0:
+            window_center = int((self.max_pred_loca + self.min_pred_loca) / 2)
+
+            # [FIX] After too many consecutive fabrications, stop extrapolating from
+            # a chain of guesses (which never self-corrects) and re-anchor directly
+            # to the nearest REAL detected peak still present in the buffer instead.
+            RESYNC_THRESHOLD = 3
+            if getattr(self, '_consecutive_fabrications', 0) >= RESYNC_THRESHOLD:
+                last_accepted_frame = (
+                    self.referee_pp_peaks[-1] * self.cap_fps if len(self.referee_pp_peaks) > 0 else None
+                )
+                resynced_index = self._find_nearest_real_peak(
+                    window_center, min_valid_linear_index=last_accepted_frame
+                )
+                if resynced_index is not None:
+                    elapsed_s = resynced_index / self.cap_fps
+                    logger_process.debug(
+                        f"[REFEREE-RESYNC] t={elapsed_s:.1f}s re-anchored to real peak "
+                        f"after {self._consecutive_fabrications} consecutive fabrications"
+                    )
+                    if self.convergence_logger is not None:
+                        self.convergence_logger.log("referee_resynced", self.mmpd_frame, 1, 0, raw_value=1)
+                    self._consecutive_fabrications = 0
+                    return resynced_index
+                # else: no valid real peak available yet to resync to - fall through
+                # to the ordinary fabrication path below, unchanged.
+
             # Estimate peak at center of prediction window
-            referee_new_peak_index = int((self.max_pred_loca + self.min_pred_loca) / 2)
+            referee_new_peak_index = window_center
+            # === Diagnostic: this peak has no basis in the actual signal ===
+            nonzero_idx = np.nonzero(self.signals.peaks_signal)[0]
+            if nonzero_idx.size > 0:
+                # nearest real peak in circular buffer space, converted back to linear-ish via mmpd_frame proximity
+                circ_pos = referee_new_peak_index % self.buffer_size
+                nearest_real = nonzero_idx[np.argmin(np.abs(nonzero_idx - circ_pos))]
+                miss_frames = circ_pos - nearest_real
+                if self.convergence_logger is not None:
+                    self.convergence_logger.log("referee_miss_distance_frames", self.mmpd_frame, miss_frames, 0, raw_value=miss_frames)
+            elapsed_s = referee_new_peak_index / self.cap_fps
+            logger_process.debug(f"[FABRICATED-PEAK] t={elapsed_s:.1f}s window=[{self.min_pred_loca},{self.max_pred_loca}]")
+            if self.convergence_logger is not None:
+                self.convergence_logger.log("referee_fabricated_peak", self.mmpd_frame, 1, 0, raw_value=1)
 
         elif peaks_idx.size == 1:
             # Accept the single peak found
@@ -955,39 +1218,31 @@ class HRV:
         N  = self.features._time_counter - 1
         Ni = self.features._intervals_count
         Nl = self.features._long_term_count
+        result={}
 
-        if (N + Ni + Nl) > 3:
-            return {"pr_instant": {"mean": round(self.features.pr_instant[0],3), 
-                                        "sd": round(np.sqrt(self.features.pr_instant[1]/Ni),3),
-                                        "min": round(self.features._pr_minmax[0],3), 
-                                        "max": round(self.features._pr_minmax[1],3)},
-                    "pr_long_term": {"mean": round(self.features.pr_long_term[0],3), 
-                                            "sd": round(np.sqrt(self.features.pr_long_term[1]/Nl),3),
-                                            "min": round(self.features._pr_long_minmax[0],3), 
-                                            "max": round(self.features._pr_long_minmax[1],3)},
-                    "hr": {"mean": round(self.features.hr[0],3), 
-                                "sd": round(np.sqrt(self.features.hr[1]/N),3), 
-                                "min": round(self.features._hr_minmax[0],3), 
-                                "max": round(self.features._hr_minmax[1],3)},
-                    "sdnn": {"mean": round(self.features.sdnn[0],3), 
-                                    "sd": round(np.sqrt(self.features.sdnn[1]/N),3), 
-                                    "min": round(self.features._sdnn_minmax[0],3), 
-                                    "max": round(self.features._sdnn_minmax[1],3)},
-                    "rmssd": {"mean": round(self.features.rmssd[0],3), 
-                                    "sd": round(np.sqrt(self.features.rmssd[1]/N),3), 
-                                    "min": round(self.features._rmssd_minmax[0],3), 
-                                    "max": round(self.features._rmssd_minmax[1],3)},
-                    "lf": {"mean": round(self.features.lf[0],3), 
-                                "sd": round(np.sqrt(self.features.lf[1]/N),3),
-                                "min": round(self.features._lf_minmax[0],3), 
-                                "max": round(self.features._lf_minmax[1],3)},
-                    "hf": {"mean": round(self.features.hf[0],3), 
-                                "sd": round(np.sqrt(self.features.hf[1]/N),3),
-                                "min": round(self.features._hf_minmax[0],3), 
-                                "max": round(self.features._hf_minmax[1],3)},
-                    }
-        else:
-            return {}
+        if Ni > 1:
+            result["pr_instant"] = {
+                "mean": round(self.features.pr_instant[0], 3),
+                "sd":   round(np.sqrt(self.features.pr_instant[1] / Ni), 3),
+                "min":  round(self.features._pr_minmax[0], 3),
+                "max":  round(self.features._pr_minmax[1], 3),
+            }
+        if Nl > 1:
+            result["pr_long_term"] = {
+                "mean": round(self.features.pr_long_term[0], 3),
+                "sd":   round(np.sqrt(self.features.pr_long_term[1] / Nl), 3),
+                "min":  round(self.features._pr_long_minmax[0], 3),
+                "max":  round(self.features._pr_long_minmax[1], 3),
+            }
+        if N > 1:
+            for key, mm in [("hr","_hr_minmax"), ("sdnn","_sdnn_minmax"),
+                            ("rmssd","_rmssd_minmax"), ("lf","_lf_minmax"), ("hf","_hf_minmax")]:
+                mean_val, m2 = getattr(self.features, key)
+                lo, hi = getattr(self.features, mm)
+                result[key] = {"mean": round(mean_val, 3), "sd": round(np.sqrt(m2 / N), 3),
+                                "min": round(lo, 3), "max": round(hi, 3)}
+        return result
+
 
     def do_hrv_analysis(self, frame, landmarks, video, ft_displayer, show_masked_face=False, inhibit=False):
         """

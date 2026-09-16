@@ -69,6 +69,8 @@ class MovementFeatures:
         self._velocities_minmax_y   = (float('inf'), float('-inf'))
         self.velocity_instant       = 0
 
+        
+
 
 class Movement:
     """
@@ -80,14 +82,17 @@ class Movement:
 
     """
 
-    def __init__(self, buffer_size, store_signals=False):
+    def __init__(self, buffer_size, store_signals=False, convergence_logger=None):
         self.buffer_size          = buffer_size
         self.signals              = MovementSignals(self.buffer_size) if store_signals else None
         self.features             = MovementFeatures()
         self.previous_coordinates = np.zeros(2)
         self.current_coordinates  = np.zeros(2)
+        # === Modified for Convergence Check ===
+        self.convergence_logger = convergence_logger
 
-    def _update_feature_stats(self, current_values:tuple, current_minmax:tuple, new_value:float, buffer_count:int) -> tuple:
+     # === Modified for Convergence Check (feature_name: str = None) ===
+    def _update_feature_stats(self, current_values:tuple, current_minmax:tuple, new_value:float, buffer_count:int,  feature_name: str = None) -> tuple:
         """
         Helper to update a feature's statistics (mean, M2) and min/max values.
         If raw_value is NaN, current statistics are returned unchanged.
@@ -112,6 +117,11 @@ class Movement:
         # Update min/max
         updated_minmax = (min(current_minmax[0], new_value), 
                           max(current_minmax[1], new_value))
+
+        # === Modified for Convergence Check ===
+        if self.convergence_logger is not None and feature_name is not None:
+            self.convergence_logger.log(feature_name, buffer_count, updated_values[0], updated_values[1], raw_value=new_value)
+
         return updated_values, updated_minmax
     
     def _get_current_coordinates(self, frame, landmarks, draw=False):
@@ -179,15 +189,15 @@ class Movement:
         # Update the mean and min/max values for the velocities
         self.features.mean_velocities, self.features._velocities_minmax = self._update_feature_stats(
             self.features.mean_velocities, self.features._velocities_minmax, 
-            velocity, frame_counter
+            velocity, frame_counter, feature_name="mean_velocities"
         )
         self.features.mean_velocities_x, self.features._velocities_minmax_x = self._update_feature_stats(
             self.features.mean_velocities_x, self.features._velocities_minmax_x, 
-            velocity_x, frame_counter
+            velocity_x, frame_counter, feature_name="mean_velocities_x"
         )
         self.features.mean_velocities_y, self.features._velocities_minmax_y = self._update_feature_stats(
             self.features.mean_velocities_y, self.features._velocities_minmax_y, 
-            velocity_y, frame_counter
+            velocity_y, frame_counter, feature_name="mean_velocities_y"
         )
 
         if self.signals is not None:

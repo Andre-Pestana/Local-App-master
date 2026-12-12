@@ -154,6 +154,6 @@ The audio module is mainly based on the widely used `Praat software` through a p
 In the `platform-use-videos` some videos are presented with simple use cases of the different input modes and options of the GUI developed on this project. 
 
 ## Authors
-The video analysis section of this project was developed by [Diogo Ramalho](https://github.com/diogoalexandreramalho), Pedro Constantino and Vasco Duarte.
+The video analysis section of this project was developed by André Pestana, [Diogo Ramalho](https://github.com/diogoalexandreramalho), Pedro Constantino and Vasco Duarte.
 
-The audio analysis section was developed by João Monteiro.
+The audio analysis section was developed by André Pestana and João Monteiro.
